@@ -162,6 +162,24 @@ function ensureMockData(mcfg, { force = false } = {}) {
       `---\ntags: [appunto]\ncartella: "${c}"\ncreato: ${dd(n)} 10:00\nfonte: GengaNote\n---\n# ${title}\n\n${body}\n`);
   }
 
+  // sottocartelle per il tree: "Workshop" con due appunti e "Archivio" vuota sotto il primo cluster
+  const firstDir = path.join(mcfg.vaultPath, mcfg.notesFolder, CLUSTERS[0]);
+  const workshopDir = path.join(firstDir, 'Workshop');
+  fs.mkdirSync(workshopDir, { recursive: true });
+  const WORKSHOP_NOTES = [
+    [1, 'Agenda workshop', '- Apertura e obiettivi della giornata\n- Panoramica dei KPI proposti\n- Lavoro di gruppo sui dati di consumo\n- Chiusura e prossimi passi'],
+    [2, 'Domande aperte', '- Quali fonti dati sono disponibili per il tempo di risoluzione?\n- Chi valida la definizione di margine per segmento?\n- Serve un refresh giornaliero o settimanale?'],
+  ];
+  for (const [n, title, body] of WORKSHOP_NOTES) {
+    fs.writeFileSync(path.join(workshopDir, `${dd(n)} 1000 - ${title}.md`),
+      `---\ntags: [appunto]\ncartella: "${CLUSTERS[0]}/Workshop"\ncreato: ${dd(n)} 10:00\nfonte: GengaNote\n---\n# ${title}\n\n${body}\n`);
+  }
+  fs.mkdirSync(path.join(firstDir, 'Archivio'), { recursive: true });
+
+  // nota non creata dall'editor (senza fonte GengaNote) sotto il secondo cluster
+  fs.writeFileSync(path.join(mcfg.vaultPath, mcfg.notesFolder, CLUSTERS[1], `${dd(1)} - Conversazione Ask Gengar.md`),
+    `# Conversazione Ask Gengar\n\nRiassunto della chat con Ask Gengar sul pricing.\nPunti emersi: margine minimo per le categorie fresche, pilota su 5 negozi.\n`);
+
   // stato dei to-do
   const processedNotes = {};
   MEETINGS.forEach((m, i) => { processedNotes['mock-' + i] = at(m.n, 18); });

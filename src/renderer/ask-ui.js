@@ -57,10 +57,10 @@ function renderAskLog() {
   const showPending = pendingText && pendingConv === AS.activeId;
   log.innerHTML = (msgs.length || showPending
     ? msgs.map(m => m.role === 'user'
-      ? `<div class="msg user">${esc(m.text)}</div>`
+      ? `<div class="msg user">${imgsHtml(m.images)}${esc(m.text)}</div>`
       : `<div class="msg assistant">${md(m.text)}${m.model ? `<div class="sub">${esc(m.model)}</div>` : ''}</div>`).join('')
-      + (showPending ? `<div class="msg user">${esc(pendingText)}</div><div class="msg assistant thinking"><span class="sparkle">✨ Gengar sta pensando…</span></div>` : '')
-    : `<div class="chat-empty">✨ Sono Gengar 🧠<br>Conosco i tuoi to-do, le chiamate Granola e il second brain.<br>Chiedimi cosa fare, o aggiungi/sposta to-do. Puoi allegare audio, immagini o PDF.</div>`);
+      + (showPending ? `<div class="msg user">${pendingImgs.map(u => `<img class="mimg" src="${u}" alt="">`).join('')}${esc(pendingText)}</div><div class="msg assistant thinking"><span class="sparkle">✨ Gengar sta pensando…</span></div>` : '')
+    : `<div class="chat-empty">✨ Sono Gengar 🧠<br>Conosco i tuoi to-do, le chiamate Granola e il second brain.<br>Chiedimi cosa fare, o aggiungi/sposta to-do.<br>📸 Incolla uno screenshot (Ctrl+V) o trascina immagini, PDF e audio qui.</div>`);
   log.scrollTop = log.scrollHeight;
   $('#askSend').disabled = !!pendingText || !!AS.busy;
 }
@@ -77,8 +77,37 @@ function renderSuggest() {
 }
 
 // ---------- allegati ----------
+const isImg = f => /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name);
+const fileUrl = p => 'file:///' + encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F');
+function imgsHtml(imgs) {
+  return (imgs || []).map(i => `<img class="mimg" src="${fileUrl(i.path)}" alt="${esc(i.name)}" title="${esc(i.name)}" data-full="${esc(i.path)}">`).join('');
+}
+let pendingImgs = [];     // anteprime (blob:) del messaggio in attesa
+
 function renderAskFiles() {
-  $('#askFiles').innerHTML = askFiles.map((f, i) => `<span>📎 ${esc(f.name)} <button type="button" data-i="${i}" title="Togli">✕</button></span>`).join('');
+  for (const f of askFiles) if (isImg(f) && !f._url) f._url = URL.createObjectURL(f);
+  $('#askFiles').innerHTML = askFiles.map((f, i) => f._url
+    ? `<span class="thumb"><img src="${f._url}" alt="" title="${esc(f.name)}"><button type="button" data-i="${i}" title="Togli">✕</button></span>`
+    : `<span>📎 ${esc(f.name)} <button type="button" data-i="${i}" title="Togli">✕</button></span>`).join('');
+}
+
+function stamp() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+// aggiunge file (da 📎, incolla o trascina); le immagini incollate prendono un nome leggibile
+function addAskFiles(list, pasted = false) {
+  let n = 0;
+  for (const f of list) {
+    if (!f || !f.size) continue;
+    if (pasted && isImg(f)) {
+      const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      askFiles.push(new File([f], `screenshot-${stamp()}${n ? '-' + n : ''}.${ext}`, { type: f.type }));
+    } else askFiles.push(f);
+    n++;
+  }
+  if (n) { renderAskFiles(); $('#askInput').focus(); }
+  return n;
 }
 
 // ---------- azioni ----------
@@ -89,8 +118,9 @@ async function sendAsk(text) {
   askFiles = [];
   renderAskFiles();
   $('#askInput').value = '';
-  const label = text || `(allegati: ${files.map(f => f.name).join(', ')})`;
-  pendingText = label;
+  pendingImgs = files.filter(f => f._url).map(f => f._url);
+  const label = text || (pendingImgs.length === files.length ? '' : `(allegati: ${files.filter(f => !f._url).map(f => f.name).join(', ')})`);
+  pendingText = label || ' ';
   pendingConv = AS.activeId;
   renderAskLog();
   try {
@@ -103,17 +133,55 @@ async function sendAsk(text) {
   }
   pendingText = null;
   pendingConv = null;
+  pendingImgs = [];
+  files.forEach(f => f._url && URL.revokeObjectURL(f._url));
   askRender();
 }
 
 $('#askForm').addEventListener('submit', e => { e.preventDefault(); sendAsk($('#askInput').value); });
 $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAsk(e.target.value); } });
-$('#askFile').addEventListener('change', e => { askFiles.push(...e.target.files); e.target.value = ''; renderAskFiles(); });
+$('#askFile').addEventListener('change', e => { addAskFiles([...e.target.files]); e.target.value = ''; });
 $('#askFiles').addEventListener('click', e => {
   const b = e.target.closest('button[data-i]');
   if (!b) return;
-  askFiles.splice(Number(b.dataset.i), 1);
+  const [f] = askFiles.splice(Number(b.dataset.i), 1);
+  if (f && f._url) URL.revokeObjectURL(f._url);
   renderAskFiles();
+});
+
+// Ctrl+V di uno screenshot (es. dopo Win+Maiusc+S) ovunque nella scheda Ask Gengar
+const askVisible = () => $('#tab-ask').offsetParent !== null;
+document.addEventListener('paste', e => {
+  if (!askVisible() || !e.clipboardData) return;
+  const files = [...e.clipboardData.items].filter(i => i.kind === 'file').map(i => i.getAsFile());
+  if (files.length && addAskFiles(files, true)) e.preventDefault();
+});
+
+// trascina file o immagini nella chat
+const tabAsk = $('#tab-ask');
+let dragDepth = 0;
+tabAsk.addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files')) { dragDepth++; tabAsk.classList.add('dropping'); } });
+tabAsk.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; tabAsk.classList.remove('dropping'); } });
+tabAsk.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+tabAsk.addEventListener('drop', e => {
+  dragDepth = 0; tabAsk.classList.remove('dropping');
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  addAskFiles([...e.dataTransfer.files]);
+});
+// impedisce che un file lasciato fuori dalla chat apra il file al posto del pannello
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+// clic su un'immagine della chat: la apre a tutto pannello
+$('#askLog').addEventListener('click', e => {
+  const img = e.target.closest('img.mimg');
+  if (!img) return;
+  const v = document.createElement('div');
+  v.className = 'imgview';
+  v.innerHTML = `<img src="${img.src}" alt="">`;
+  v.onclick = () => v.remove();
+  document.body.appendChild(v);
 });
 document.querySelectorAll('.quick [data-q]').forEach(b => b.addEventListener('click', () => { setTab('ask'); sendAsk(b.dataset.q); }));
 
@@ -170,7 +238,7 @@ api.on('state', async s => {
   if (s.mode === askMode) return;
   askMode = s.mode;
   askEpoch++;
-  pendingText = null; pendingConv = null; askFiles = []; renderAskFiles();
+  pendingText = null; pendingConv = null; pendingImgs = []; askFiles = []; renderAskFiles();
   $('#askInput').value = '';
   $('#askNewClusterInput').value = ''; $('#askNewClusterInput').classList.add('hidden');
   toggleHistory(false);

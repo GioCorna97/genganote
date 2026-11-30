@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 const { runClaude, extractJSON } = require('./claude');
 const granola = require('./granola');
+const { NotesVault } = require('./notes-vault');
 
 const PRIO = { alta: 0, media: 1, bassa: 2 };
 const STATUSES = ['open', 'waiting', 'done'];
@@ -28,6 +29,7 @@ function noteTitle(n) {
 class Engine extends EventEmitter {
   constructor(cfg) {
     super();
+    this.vault = new NotesVault(cfg);
     this.cfg = cfg;
     this.notesDir = path.join(cfg.dataDir, 'notes');
     fs.mkdirSync(this.notesDir, { recursive: true });
@@ -38,6 +40,11 @@ class Engine extends EventEmitter {
     this.lastError = null;
     this.busy = new Set();     // id dei to-do in arricchimento
     this._mirrorTimer = null;
+    // ultimo contenuto scritto nel file del vault (per riconoscere le modifiche fatte in Obsidian).
+    // '' all'avvio: il file riflette l'ultimo salvataggio, quindi ogni differenza è una spunta fatta ad app chiusa.
+    this._mirrorText = '';
+    if (this._ingestVaultMirror()) this._persist();
+    this._watchVaultMirror();
   }
 
   // ---------- stato ----------
@@ -46,10 +53,14 @@ class Engine extends EventEmitter {
     try { return { ...empty, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }; } catch { return empty; }
   }
 
-  save() {
+  _persist() {
     const data = JSON.stringify(this.state, null, 2);
     const tmp = this.file + '.tmp';
     try { fs.writeFileSync(tmp, data); fs.renameSync(tmp, this.file); } catch { fs.writeFileSync(this.file, data); }
+  }
+
+  save() {
+    this._persist();
     this._scheduleVaultMirror();
     this.emit('change');
   }
@@ -77,6 +88,7 @@ class Engine extends EventEmitter {
       lastError: this.lastError,
       enriching: [...this.busy],
       folders: this.allFolders(),
+      folderPaths: this.folderPaths(),
       draft: this.state.draft,
       stats: this.stats(),
       today: today(),
@@ -89,7 +101,8 @@ class Engine extends EventEmitter {
   // ---------- to-do CRUD ----------
   _normalize(raw, base) {
     const t = { ...base };
-    for (const k of ['title', 'detail', 'nextStep', 'project', 'waitingOn']) {
+    // target: file/percorso su cui lavora "Procedi" · botNote/botAt: cosa ha fatto Gengar sul PC l'ultima volta
+    for (const k of ['title', 'detail', 'nextStep', 'project', 'waitingOn', 'target', 'botNote', 'botAt']) {
       if (raw[k] !== undefined) t[k] = raw[k] == null || raw[k] === '' ? null : String(raw[k]).trim();
     }
     if (raw.people !== undefined) t.people = Array.isArray(raw.people) ? raw.people.map(String) : [];
@@ -245,6 +258,7 @@ Rispondi SOLO con un oggetto JSON, nessun altro testo:
       this.state.lastSync = new Date().toISOString();
       this.state.lastSyncResult = res;
       this.save();
+      this.emit('synced', res); // es. minute delle call nuove
     } catch (e) {
       console.error('[sync]', e);
       this.lastError = e.message;
@@ -387,16 +401,21 @@ Rispondi SOLO con un oggetto JSON, nessun altro testo:
     return [...seen.values()].sort((a, b) => a.localeCompare(b, 'it'));
   }
 
-  setDraft(d) { this.state.draft = { text: d.text || '', title: d.title || '', folder: d.folder || null }; this.save(); }
+  // tutte le cartelle, anche annidate ("Progetto/Sotto"), per il menu degli appunti e per il suggerimento AI
+  folderPaths() { return this.cfg.vaultPath ? this.vault.folderPaths(this.state.folders || []) : (this.state.folders || []); }
+  notesTree() { return this.vault.tree(this.state.folders || []); }
+
+  // bozza = pagina aperta nell'editor (path/mtime se già salvata nel vault): sopravvive a chiusura e riavvio
+  setDraft(d) { this.state.draft = { text: d.text || '', title: d.title || '', folder: d.folder || null, path: d.path || null, mtime: d.mtime || null }; this.save(); }
 
   // stima la cartella giusta per l'appunto (Haiku)
   async suggestFolder(text) {
     text = (text || '').trim();
     if (text.length < 15) return null;
-    const folders = this.allFolders();
+    const folders = this.folderPaths();
     const prompt = `Devi archiviare un appunto di ${this.cfg.userName} in una cartella.
 
-CARTELLE DISPONIBILI (derivate dai progetti/clienti in Granola): ${JSON.stringify(folders)}
+CARTELLE DISPONIBILI (progetti/clienti; "Progetto/Sotto" = sottocartella, scegli la più specifica se è pertinente): ${JSON.stringify(folders)}
 
 APPUNTO:
 """
@@ -480,11 +499,67 @@ Restituisci solo i fatti trovati, in italiano, in elenco puntato, con data e tit
   _scheduleVaultMirror() {
     if (!this.cfg.vaultPath || !this.cfg.vaultTodoFile) return;
     clearTimeout(this._mirrorTimer);
-    this._mirrorTimer = setTimeout(() => this._writeVaultMirror(), 2000);
+    this._mirrorTimer = setTimeout(() => { this._mirrorTimer = null; this._writeVaultMirror(); }, 2000);
+  }
+
+  // all'uscita: scrive subito il file del vault se c'era una riscrittura in attesa
+  flushVaultMirror() {
+    if (!this._mirrorTimer) return;
+    clearTimeout(this._mirrorTimer);
+    this._mirrorTimer = null;
+    this._writeVaultMirror();
+  }
+
+  _vaultMirrorFile() {
+    return this.cfg.vaultPath && this.cfg.vaultTodoFile ? path.join(this.cfg.vaultPath, this.cfg.vaultTodoFile) : null;
+  }
+
+  // Sincronizzazione Obsidian -> widget: le caselle spuntate/tolte nel file del vault cambiano lo stato del to-do.
+  // Ogni riga porta un block id nascosto "^gn-<id>" che la collega al to-do. Restituisce quanti to-do ha cambiato.
+  _ingestVaultMirror() {
+    const file = this._vaultMirrorFile();
+    if (!file) return 0;
+    let text, mtime;
+    try { text = fs.readFileSync(file, 'utf8'); mtime = fs.statSync(file).mtimeMs; } catch { return 0; }
+    if (text === this._mirrorText) return 0; // nessuna modifica fatta a mano
+    let n = 0;
+    for (const l of text.split(/\r?\n/)) {
+      // l'id può non essere in fondo (es. il plugin Tasks aggiunge "✅ data" dopo la spunta)
+      const m = l.match(/^\s*[-*+]\s+\[(.)\].*?\^gn-([a-z0-9]+)/i);
+      if (!m) continue;
+      const t = this.find(m[2]);
+      if (!t) continue;
+      // file più vecchio dell'ultima modifica del to-do (es. app chiusa prima della riscrittura): vince il widget
+      if (t.updatedAt && mtime <= Date.parse(t.updatedAt)) continue;
+      const checked = m[1] !== ' ';
+      const status = checked && t.status !== 'done' ? 'done' : !checked && t.status === 'done' ? 'open' : null;
+      if (!status) continue;
+      const i = this.state.todos.indexOf(t);
+      this.state.todos[i] = this._normalize({ status }, t);
+      n++;
+    }
+    this._mirrorText = text; // considerata letta: non la rielaboro di nuovo
+    if (n) console.log(`[vault mirror] ${n} to-do aggiornati da Obsidian`);
+    return n;
+  }
+
+  _watchVaultMirror() {
+    const file = this._vaultMirrorFile();
+    if (!file) return;
+    // polling (non fs.watch): affidabile anche dentro OneDrive; unref per non tenere vivo `npm run sync`.
+    // unwatchFile: se il motore viene ricreato (es. Mock rigenerato) non accumulo watcher sullo stesso file.
+    fs.unwatchFile(file);
+    const w = fs.watchFile(file, { interval: 2000 }, (cur, prev) => {
+      if (cur.mtimeMs === prev.mtimeMs) return;
+      if (this._ingestVaultMirror()) this.save();
+    });
+    w.unref?.();
   }
 
   _writeVaultMirror() {
     try {
+      // prima raccolgo eventuali spunte fatte in Obsidian, così non le sovrascrivo
+      if (this._ingestVaultMirror()) { this._persist(); this.emit('change'); }
       const T = this.state.todos;
       const line = t => {
         const bits = [];
@@ -492,7 +567,7 @@ Restituisci solo i fatti trovati, in italiano, in elenco puntato, con data e tit
         if (t.project) bits.push(t.project);
         if (t.waitingOn) bits.push(`⏳ ${t.waitingOn}`);
         if (t.source?.title) bits.push(t.source.url ? `[${t.source.title}](${t.source.url})` : t.source.title);
-        let s = `- [${t.status === 'done' ? 'x' : ' '}] **${t.title}**${bits.length ? ' — ' + bits.join(' · ') : ''}`;
+        let s = `- [${t.status === 'done' ? 'x' : ' '}] **${t.title}**${bits.length ? ' — ' + bits.join(' · ') : ''} ^gn-${t.id}`;
         if (t.nextStep && t.status !== 'done') s += `\n    - → ${t.nextStep}`;
         return s;
       };
@@ -504,12 +579,14 @@ Restituisci solo i fatti trovati, in italiano, in elenco puntato, con data e tit
       const done = T.filter(t => t.status === 'done' && t.doneAt && t.doneAt > addDays(today(), -7));
       const d = new Date();
       const md = `---\ntags: [todo, assistente]\naggiornato: ${isoDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}\n---\n`
-        + `# 🧠 To-Do\n\n> Generato automaticamente dal widget 🧠. Le modifiche fatte qui vengono sovrascritte: modifica dal widget.\n\n`
+        + `# 🧠 To-Do\n\n> Generato automaticamente da GengaNote. Puoi **spuntare o togliere le caselle** qui: il widget le registra in pochi secondi. Il resto (testi, date, ordine) si modifica dal widget e qui viene sovrascritto.\n\n`
         + `## ⚠️ Urgenti\n${urgent.map(line).join('\n') || '_niente_'}\n\n`
         + `## 📌 Da fare\n${rest.map(line).join('\n') || '_niente_'}\n\n`
+        + (stale.length ? `## ⌛ Scaduti — ancora da fare?\n${stale.map(line).join('\n')}\n\n` : '')
         + `## ⏳ In attesa di altri\n${waiting.map(line).join('\n') || '_niente_'}\n\n`
         + `## ✅ Fatti (ultimi 7 giorni)\n${done.map(line).join('\n') || '_niente_'}\n`;
-      fs.writeFileSync(path.join(this.cfg.vaultPath, this.cfg.vaultTodoFile), md);
+      fs.writeFileSync(this._vaultMirrorFile(), md);
+      this._mirrorText = md;
     } catch (e) { console.error('[vault mirror]', e.message); }
   }
 }

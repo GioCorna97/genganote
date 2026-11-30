@@ -41,28 +41,70 @@ const sortTodos = l => [...l].sort((a, b) => (isUrgent(b) - isUrgent(a)) || rank
   || (a.due || '9999').localeCompare(b.due || '9999') || (b.createdAt || '').localeCompare(a.createdAt || ''));
 let groupsOrder = []; // ids ordinati per ogni gruppo visibile (serve a spostare su/giù)
 
+// ---------- filtro progetto + ricerca ----------
+const NOPROJ = '__none__';
+let fq = '', fproj = '';
+const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const filtering = () => !!(fq || fproj);
+function matches(t) {
+  if (fproj === NOPROJ ? t.project : fproj && t.project !== fproj) return false;
+  if (!fq) return true;
+  const hay = norm([t.title, t.nextStep, t.detail, t.project, t.waitingOn, ...(t.people || []), t.source?.title].join(' '));
+  return norm(fq).split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+}
+// evidenzia le parole cercate in un testo GIÀ escapato (anche la query viene escapata, poi resa sicura per la regex)
+function hl(escaped) {
+  if (!fq) return escaped;
+  const words = fq.split(/\s+/).filter(w => w.length > 1).map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return escaped;
+  return escaped.replace(new RegExp(`(${words.join('|')})(?![^<]*>)`, 'gi'), '<mark>$1</mark>');
+}
+function fillProjects() {
+  const sel = $('#fProject');
+  const counts = new Map();
+  let none = 0;
+  for (const t of S.todos) if (t.status !== 'done') { if (t.project) counts.set(t.project, (counts.get(t.project) || 0) + 1); else none++; }
+  const all = [...new Set([...counts.keys(), ...S.todos.map(t => t.project).filter(Boolean)])]
+    .sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b, 'it'));
+  if (fproj && fproj !== NOPROJ && !all.includes(fproj)) fproj = '';
+  const html = '<option value="">Tutti i progetti</option>'
+    + all.map(p => `<option value="${esc(p)}">${esc(p)}${counts.get(p) ? ` (${counts.get(p)})` : ''}</option>`).join('')
+    + `<option value="${NOPROJ}">Senza progetto${none ? ` (${none})` : ''}</option>`;
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; } // non richiudo la tendina se non è cambiata
+  sel.value = fproj;
+  sel.classList.toggle('on', !!fproj);
+}
+function setFilter(q, p) {
+  if (q !== undefined) { fq = q; $('#fSearch').value = q; }
+  if (p !== undefined) fproj = p;
+  renderLists();
+}
+
 function itemHTML(t) {
   const di = dueInfo(t.due);
   const enriching = S.enriching.includes(t.id);
   const open = expanded.has(t.id);
   const meta = [];
   if (di) meta.push(`<span class="due ${di.cls}">📅 ${di.label}</span>`);
-  if (t.project) meta.push(`<span class="chip">${esc(t.project)}</span>`);
-  if (t.waitingOn) meta.push(`<span>⏳ ${esc(t.waitingOn)}</span>`);
-  else if (t.people?.length) meta.push(`<span>👥 ${esc(t.people.slice(0, 3).join(', '))}</span>`);
+  if (t.project) meta.push(`<span class="chip" data-act="proj" data-proj="${esc(t.project)}" title="Mostra solo ${esc(t.project)}">${hl(esc(t.project))}</span>`);
+  if (t.waitingOn) meta.push(`<span>⏳ ${hl(esc(t.waitingOn))}</span>`);
+  else if (t.people?.length) meta.push(`<span>👥 ${hl(esc(t.people.slice(0, 3).join(', ')))}</span>`);
   if (enriching) meta.push(`<span class="sparkle">✨ sto analizzando…</span>`);
   const src = t.source?.type === 'granola' ? `📞 ${esc(t.source.title)}` : t.source?.type === 'chat' ? '💬 da chat' : '✍️ aggiunto a mano';
 
   return `<div class="item p-${t.priority} ${isUrgent(t) ? 'urgent' : ''} ${t.status === 'done' ? 'done' : ''}" data-id="${t.id}">
     <button class="check" data-act="toggle" title="${t.status === 'done' ? 'Riapri' : 'Fatto'}">${t.status === 'done' ? '✓' : ''}</button>
     <div class="body" data-act="expand">
-      <div class="title">${esc(t.title)}</div>
-      ${t.nextStep && t.status !== 'done' ? `<div class="next">→ ${esc(t.nextStep)}</div>` : ''}
+      <div class="title">${hl(esc(t.title))}</div>
+      ${t.status !== 'done' ? `<button class="proceed" data-act="proceed" title="Il bot valuta il task, ti propone i passaggi e parte solo se accetti">▶ Avvia bot</button>` : ''}
+      ${t.botNote ? `<div class="botnote" title="Ultimo lavoro di Gengar sul PC">🤖 ${esc(t.botNote.split('\n')[0])}</div>` : ''}
+      ${t.nextStep && t.status !== 'done' ? `<div class="next">→ ${hl(esc(t.nextStep))}</div>` : ''}
       ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
       ${open ? `<div class="details" data-stop>
         ${t.detail ? `<div class="detail">${esc(t.detail)}</div>` : ''}
         <div class="row"><label>Titolo</label><input data-field="title" value="${esc(t.title)}"></div>
         <div class="row"><label>Next step</label><input data-field="nextStep" value="${esc(t.nextStep || '')}"></div>
+        <div class="row"><label>File</label><input data-field="target" placeholder="Percorso del file o cartella per Procedi (facoltativo)" value="${esc(t.target || '')}"></div>
         <div class="row"><label>Scadenza</label><input type="date" data-field="due" value="${t.due || ''}">
           <select data-field="priority">${['alta', 'media', 'bassa'].map(p => `<option ${p === t.priority ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
         <div class="row"><label>Stato</label><select data-field="status">
@@ -73,7 +115,7 @@ function itemHTML(t) {
         </div>
       </div>` : ''}
     </div>
-    ${t.status !== 'done' ? `<div class="grip" data-act="grip" title="Clic sopra: sposta su · Clic sotto: sposta giù">${'<i></i>'.repeat(9)}</div>` : ''}
+    ${t.status !== 'done' && !filtering() ? `<div class="grip" data-act="grip" title="Tieni premuto e trascina per riordinare">${'<i></i>'.repeat(9)}</div>` : ''}
   </div>`;
 }
 
@@ -82,26 +124,30 @@ function groupHTML(title, list, cls = '') {
 }
 
 function renderLists() {
-  const T = S.todos;
+  fillProjects();
+  // con un filtro attivo il riordino è disattivato (i rank dei to-do nascosti si mescolerebbero)
+  const T = S.todos.filter(matches);
+  const shown = T.filter(t => tab === 'done' ? t.status === 'done' : t.status !== 'done').length;
+  const total = S.todos.filter(t => tab === 'done' ? t.status === 'done' : t.status !== 'done').length;
+  $('#fCount').textContent = filtering() ? `${shown} di ${total}` : '';
   const open = sortTodos(T.filter(t => t.status === 'open'));
   const urgent = open.filter(isUrgent);
   const stale = open.filter(isStale);
   const week = open.filter(t => !isUrgent(t) && !isStale(t) && t.due && t.due <= addDays(S.today, 7));
   const rest = open.filter(t => !isUrgent(t) && !isStale(t) && !(t.due && t.due <= addDays(S.today, 7)));
-  $('#todoList').innerHTML = open.length
-    ? groupHTML('⚠️ Urgenti', urgent, 'fire') + groupHTML('📆 Questa settimana', week) + groupHTML('📌 Da fare', rest) + groupHTML('⌛ Scaduti — ancora da fare?', stale)
-    : `<div class="empty">${S.syncing ? 'Sto leggendo le tue chiamate… 🧠' : 'Niente da fare. Goditela ☕'}</div>`;
-
+  const noMatch = '<div class="empty">Nessun to-do corrisponde al filtro.</div>';
   const waiting = sortTodos(T.filter(t => t.status === 'waiting'));
-  groupsOrder = [urgent, week, rest, stale, waiting].map(l => l.map(t => t.id));
-  $('#waitingList').innerHTML = waiting.length ? waiting.map(itemHTML).join('') : '<div class="empty">Non stai aspettando nessuno.</div>';
+  $('#todoList').innerHTML = open.length || waiting.length
+    ? groupHTML('⚠️ Urgenti', urgent, 'fire') + groupHTML('📆 Questa settimana', week) + groupHTML('📌 Da fare', rest) + groupHTML('⌛ Scaduti — ancora da fare?', stale) + groupHTML('⏳ In attesa di altri', waiting)
+    : filtering() ? noMatch : `<div class="empty">${S.syncing ? 'Sto leggendo le tue chiamate… 🧠' : 'Niente da fare. Goditela ☕'}</div>`;
 
-  const done = T.filter(t => t.status === 'done').sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 80);
-  $('#doneList').innerHTML = done.length ? done.map(itemHTML).join('') : '<div class="empty">Ancora niente di completato.</div>';
+  groupsOrder = filtering() ? [] : [urgent, week, rest, stale, waiting].map(l => l.map(t => t.id));
+
+  const done = T.filter(t => t.status === 'done').sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, filtering() ? 300 : 80);
+  $('#doneList').innerHTML = done.length ? done.map(itemHTML).join('') : filtering() ? noMatch : '<div class="empty">Ancora niente di completato.</div>';
 
   $('#cTodo').textContent = S.stats.open || '';
   $('#cTodo').classList.toggle('fire', S.stats.urgent > 0);
-  $('#cWaiting').textContent = S.stats.waiting || '';
 }
 
 function renderHeader() {
@@ -110,7 +156,7 @@ function renderHeader() {
   lbl.classList.toggle('err', !!S.lastError);
   lbl.textContent = S.syncing ? (S.syncProgress || 'Sync in corso…')
     : S.lastError ? `⚠️ ${S.lastError}`
-    : `Granola aggiornato ${ago(S.lastSync)} · ogni ${S.syncMinutes} min`;
+    : `Aggiornato ${ago(S.lastSync)} · ogni ${S.syncMinutes} min`;
   $('#syncBtn').classList.toggle('spin', !!S.syncing);
   $('#syncBtn').disabled = !!S.syncing;
   const b = $('#banner');
@@ -153,6 +199,8 @@ function setTab(t) {
   tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
+  $('#filterbar').classList.toggle('hidden', !['todo', 'done'].includes(t));
+  if (S) renderLists(); // aggiorna il contatore "x di y" per la scheda attiva
   if (t === 'ask') setTimeout(() => $('#askInput').focus(), 0);
   if (t === 'todo') setTimeout(() => $('#addInput').focus(), 0);
 }
@@ -181,6 +229,18 @@ document.addEventListener('click', e => {
   else if (act === 'expand') { expanded.has(id) ? expanded.delete(id) : expanded.add(id); renderLists(); }
   else if (act === 'remove') { if (confirm('Eliminare questo to-do?')) api.invoke('todo:remove', id); }
   else if (act === 'open') api.invoke('open:url', el.dataset.url);
+  else if (act === 'proceed') { e.stopPropagation(); window.actStart && window.actStart(id); }
+  else if (act === 'proj') { e.stopPropagation(); setFilter(undefined, fproj === el.dataset.proj ? '' : el.dataset.proj); }
+});
+
+let fTimer = null;
+$('#fSearch').addEventListener('input', e => { clearTimeout(fTimer); fTimer = setTimeout(() => setFilter(e.target.value.trim()), 120); });
+$('#fSearch').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); setFilter(''); } // Esc: prima svuota la ricerca, poi chiude
+});
+$('#fProject').addEventListener('change', e => setFilter(undefined, e.target.value));
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && ['todo', 'done'].includes(tab)) { e.preventDefault(); $('#fSearch').focus(); $('#fSearch').select(); }
 });
 
 document.addEventListener('change', e => {
@@ -199,39 +259,54 @@ api.on('panel-shown', () => setTab(tab));
 api.invoke('state:get').then(render);
 setInterval(() => S && renderHeader(), 30000);
 
-// ---------- appunti ----------
+// ---------- appunti (stile Notion: progetti/sottocartelle a sinistra, pagina a destra, autosalvataggio) ----------
 const NEW = '__new__';
 let sug = null, sugSeq = 0, sugTimer = null, sugText = '', picked = false, notesInit = false, draftTimer = null;
+let cur = { path: null, mtime: null, editable: true }; // pagina aperta (path = già salvata nel vault)
+let pending = false, saving = false, saveTimer = null, treeData = null, folderPaths = null;
+const openFolders = new Set();
+const AUTOSAVE_MS = 1500;
+
+const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const fLabel = p => p.split('/').join(' › ');
+function setStatus(t, cls) { const st = $('#noteStatus'); st.className = 'sub' + (cls ? ' ' + cls : ''); st.textContent = t || ''; }
 
 function fillFolders(keep) {
   const sel = $('#folderSel');
-  const cur = keep ?? sel.value;
-  sel.innerHTML = (S.folders || []).map(f => '<option value="' + esc(f) + '">' + esc(f) + '</option>').join('')
+  const cur0 = keep ?? sel.value;
+  const list = folderPaths || S.folderPaths || S.folders || [];
+  sel.innerHTML = '<option value="">✨ Cartella: decide l\'AI…</option>'
+    + list.map(f => '<option value="' + esc(f) + '">' + esc(fLabel(f)) + '</option>').join('')
     + '<option value="' + NEW + '">➕ Nuova cartella…</option>';
-  sel.value = [...sel.options].some(o => o.value === cur) ? cur : ((S.folders || [])[0] || NEW);
+  sel.value = [...sel.options].some(o => o.value === cur0) ? cur0 : '';
   $('#newFolder').classList.toggle('hidden', sel.value !== NEW);
 }
+
+const currentFolder = () => $('#folderSel').value === NEW ? $('#newFolder').value.trim() : $('#folderSel').value;
+const folderKnown = () => !!currentFolder() && (!!cur.path || picked || !!sug);
 
 function showSuggestion() {
   const el = $('#suggest');
   el.classList.remove('busy');
   if (!sug) { el.textContent = '📁 Nessun suggerimento: scegli tu la cartella.'; return; }
-  if (sug.folder) el.innerHTML = '📁 Cartella consigliata: <b>' + esc(sug.folder) + '</b> <span class="pct">' + sug.confidence + '%</span>';
+  if (sug.folder) el.innerHTML = '📁 Cartella consigliata: <b>' + esc(fLabel(sug.folder)) + '</b> <span class="pct">' + sug.confidence + '%</span>';
   else el.innerHTML = '📁 Nessuna cartella adatta. Nuova consigliata: <b>' + esc(sug.newFolder || '—') + '</b>';
 }
 
 function applySuggestion() {
   showSuggestion();
   if (!sug) return;
-  if (!picked) {
-    if (sug.folder) { $('#folderSel').value = sug.folder; }
+  if (!picked && !cur.path) {
+    if (sug.folder) { fillFolders(sug.folder); }
     else if (sug.newFolder) { $('#folderSel').value = NEW; $('#newFolder').value = sug.newFolder; }
     $('#newFolder').classList.toggle('hidden', $('#folderSel').value !== NEW);
   }
   if (sug.title && !$('#noteTitle').dataset.touched) $('#noteTitle').value = sug.title;
+  scheduleSave(200); // ora la cartella è nota: la pagina va nel vault
 }
 
 async function runSuggest() {
+  if (cur.path || picked) return; // pagina già archiviata o cartella scelta a mano
   const text = $('#noteText').value.trim();
   if (text.length < 15 || text === sugText) return;
   sugText = text;
@@ -243,72 +318,746 @@ async function runSuggest() {
   sug = r; applySuggestion();
 }
 
+// bozza locale (sopravvive a chiusura e riavvio, anche prima che la pagina sia nel vault)
 function saveDraft() {
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => api.invoke('notes:draft', {
-    text: $('#noteText').value, title: $('#noteTitle').value,
-    folder: $('#folderSel').value === NEW ? null : $('#folderSel').value,
-  }), 600);
+  if (!cur.editable) return; // le pagine in sola lettura non diventano mai bozza
+  const d = { text: $('#noteText').value, title: $('#noteTitle').value, folder: currentFolder() || null, path: cur.path, mtime: cur.mtime };
+  draftTimer = setTimeout(() => api.invoke('notes:draft', d), 400);
 }
+
+function scheduleSave(ms = AUTOSAVE_MS) { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, ms); }
+
+// autosalvataggio: crea la pagina la prima volta, poi riscrive sempre lo stesso file
+async function saveNow() {
+  clearTimeout(saveTimer);
+  if (!cur.editable) return;
+  const text = $('#noteText').value;
+  if (!text.trim()) { pending = false; return; }
+  if (!folderKnown()) {
+    setStatus(sug === null && $('#suggest').classList.contains('busy') ? '✍️ Bozza al sicuro · salvo su Obsidian appena trovo la cartella' : '✍️ Bozza al sicuro · scegli la cartella e la salvo su Obsidian');
+    saveDraft(); return;
+  }
+  if (saving) { pending = true; return; }
+  saving = true; pending = false;
+  const folder = currentFolder(), wasPath = cur.path;
+  const seqMode = modeSeq;
+  const r = await api.invoke('notes:write', { path: cur.path, folder, title: $('#noteTitle').value.trim(), text, baseMtime: cur.mtime });
+  saving = false;
+  if (seqMode !== modeSeq) return; // nel frattempo cambiato Mock/Official
+  if (r.conflict) { loadNote(r.note); setStatus('↻ Modificata in Obsidian: ho caricato la versione del vault', 'warn'); refreshTree(); return; }
+  if (!r.ok) { setStatus('⚠️ ' + r.error, 'warn'); return; }
+  cur.path = r.path; cur.mtime = r.mtime; picked = true;
+  setStatus('✓ Salvato su Obsidian · ' + hhmm(), 'ok');
+  $('#noteObs').classList.remove('hidden');
+  saveDraft();
+  if (!wasPath || wasPath !== r.path) { // pagina nuova, rinominata o spostata
+    const f = r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : '';
+    revealFolder(f);
+    await refreshTree();
+    fillFolders(f);
+  } else markActive();
+  if (pending) scheduleSave(300);
+}
+
+async function flushNote() { if (pending || saveTimer) await saveNow(); }
+
+function loadNote(n) {
+  clearTimeout(saveTimer); clearTimeout(sugTimer); clearTimeout(draftTimer); pending = false; sugSeq++;
+  resetHist(); // annulla non passa da una pagina all'altra
+  cur = { path: n.path, mtime: n.mtime, editable: n.editable };
+  $('#noteTitle').value = n.title || ''; $('#noteTitle').dataset.touched = '1';
+  $('#noteText').value = n.text || '';
+  $('#noteText').readOnly = $('#noteTitle').readOnly = !n.editable;
+  $('#folderSel').disabled = !n.editable;
+  $('#noteRO').classList.toggle('hidden', n.editable);
+  $('#noteObs').classList.toggle('hidden', !n.editable);
+  sug = null; sugText = (n.text || '').trim(); picked = true;
+  fillFolders(n.folder);
+  $('#suggest').className = 'suggest';
+  $('#suggest').textContent = '📁 ' + (n.folder ? fLabel(n.folder) : 'Appunti');
+  setStatus(n.editable ? 'Si salva da solo mentre scrivi' : '');
+  revealFolder(n.folder); renderTree();
+  if (n.editable) saveDraft();
+  setNoteView(pickView());
+}
+
+async function openNote(rel) {
+  if (rel === cur.path) return closeSideOverlay();
+  await flushNote();
+  const r = await api.invoke('notes:open', rel);
+  if (!r.ok) { setStatus('⚠️ ' + r.error, 'warn'); refreshTree(); return; }
+  loadNote(r.note);
+  closeSideOverlay();
+  if (r.note.editable) focusNote();
+}
+
+async function newPage(folder) {
+  await flushNote();
+  clearTimeout(sugTimer); sugSeq++;
+  cur = { path: null, mtime: null, editable: true };
+  resetHist();
+  sug = null; sugText = ''; picked = !!folder; pending = false;
+  $('#noteText').value = ''; $('#noteTitle').value = ''; $('#noteTitle').dataset.touched = '';
+  $('#noteText').readOnly = $('#noteTitle').readOnly = false; $('#folderSel').disabled = false;
+  $('#noteRO').classList.add('hidden'); $('#noteObs').classList.add('hidden');
+  $('#newFolder').value = '';
+  fillFolders(folder || '');
+  $('#suggest').className = 'suggest';
+  $('#suggest').textContent = folder ? '📁 Nuova pagina in ' + fLabel(folder) : '📁 Pagina bianca: scrivi e ti suggerisco la cartella…';
+  setStatus('');
+  saveDraft(); renderTree(); closeSideOverlay();
+  setNoteView(pickView());
+  focusNote();
+}
+
+// ---- albero a sinistra ----
+function revealFolder(f) { if (!f) return; const parts = f.split('/'); for (let i = 1; i <= parts.length; i++) openFolders.add(parts.slice(0, i).join('/')); }
+const countNotes = f => f.notes.length + f.folders.reduce((n, c) => n + countNotes(c), 0);
+
+function treeHTML(node, depth) {
+  let h = '';
+  for (const f of node.folders) {
+    const open = openFolders.has(f.path);
+    h += '<div class="trow folder' + (open ? ' open' : '') + (f.virtual ? ' virtual' : '') + '" data-nact="toggle" data-path="' + esc(f.path) + '" style="--d:' + depth + '">'
+      + '<span class="caret">›</span><span class="ticon">' + (open ? '📂' : '📁') + '</span><span class="tname">' + esc(f.name) + '</span>'
+      + '<span class="tcount">' + (countNotes(f) || '') + '</span>'
+      + '<button class="tbtn" data-nact="newpage" title="Nuova pagina qui">＋</button>'
+      + '<button class="tbtn" data-nact="newsub" title="Nuova sottocartella">📁</button></div>';
+    if (open) {
+      h += '<div class="tkids" data-parent="' + esc(f.path) + '">' + treeHTML(f, depth + 1);
+      if (!f.folders.length && !f.notes.length) h += '<div class="tempty" style="--d:' + (depth + 1) + '">Vuota</div>';
+      h += '</div>';
+    }
+  }
+  for (const n of node.notes) {
+    h += '<div class="trow note' + (n.path === cur.path ? ' active' : '') + '" data-nact="open" data-path="' + esc(n.path) + '" style="--d:' + depth + '" title="' + esc(n.name) + '">'
+      + '<span class="caret"></span><span class="ticon">📄</span><span class="tname">' + esc(n.title) + '</span></div>';
+  }
+  return h;
+}
+
+function renderTree() {
+  const el = $('#noteTree');
+  if (!treeData) { el.innerHTML = '<div class="tempty">…</div>'; return; }
+  el.innerHTML = treeData.folders.length || treeData.notes.length ? treeHTML(treeData, 0) : '<div class="tempty">Nessun progetto ancora: scrivi una pagina o crea una cartella.</div>';
+}
+function markActive() { document.querySelectorAll('#noteTree .trow.note').forEach(r => r.classList.toggle('active', r.dataset.path === cur.path)); }
+
+async function refreshTree() {
+  const seq = modeSeq;
+  const r = await api.invoke('notes:tree');
+  if (seq !== modeSeq || !r || !r.ok) return;
+  treeData = r.tree; folderPaths = r.folders;
+  renderTree();
+  const keep = $('#folderSel').value;
+  fillFolders(keep);
+}
+
+// nuova cartella: campo inline nell'albero (Electron non supporta prompt())
+function askFolderName(parent) {
+  document.querySelectorAll('#noteTree .tnewrow').forEach(x => x.remove());
+  if (parent) { openFolders.add(parent); renderTree(); }
+  const host = parent ? document.querySelector('#noteTree .tkids[data-parent="' + CSS.escape(parent) + '"]') : $('#noteTree');
+  if (!host) return;
+  const depth = parent ? parent.split('/').length : 0;
+  const row = document.createElement('div');
+  row.className = 'tnewrow'; row.style.setProperty('--d', depth);
+  row.innerHTML = '<span class="ticon">📁</span><input placeholder="' + (parent ? 'Nome sottocartella' : 'Nome progetto') + '" autocomplete="off">';
+  host.prepend(row);
+  const inp = row.querySelector('input');
+  let done = false;
+  const finish = async ok => {
+    if (done) return; done = true;
+    const name = inp.value.trim(); row.remove();
+    if (!ok || !name) return;
+    const r = await api.invoke('notes:mkdir', { parent: parent || '', name });
+    if (!r.ok) { setStatus('⚠️ ' + r.error, 'warn'); return; }
+    revealFolder(r.path); await refreshTree();
+  };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } if (e.key === 'Escape') { e.stopPropagation(); finish(false); } });
+  inp.addEventListener('blur', () => finish(true));
+  inp.focus();
+}
+
+$('#noteTree').addEventListener('click', e => {
+  const b = e.target.closest('[data-nact]');
+  if (!b) return;
+  const row = b.closest('.trow'), p = row && row.dataset.path;
+  const act = b.dataset.nact;
+  if (act === 'newpage') { e.stopPropagation(); newPage(p); }
+  else if (act === 'newsub') { e.stopPropagation(); askFolderName(p); }
+  else if (act === 'toggle') { openFolders.has(p) ? openFolders.delete(p) : openFolders.add(p); renderTree(); }
+  else if (act === 'open') openNote(p);
+});
+$('#sideNewFolder').onclick = () => askFolderName('');
+$('#noteNew').onclick = () => newPage(cur.path ? currentFolder() : '');
+$('#noteReveal').onclick = $('#noteObs').onclick = async () => { await flushNote(); if (cur.path) api.invoke('notes:reveal', cur.path); };
+
+// in modalità 1 (pannello stretto) l'albero è a scomparsa sopra la pagina; in 2 e 3 sta fisso a sinistra
+function closeSideOverlay() { $('#tab-notes').classList.remove('side-open'); }
+$('#sideClose').onclick = closeSideOverlay;
+// clic fuori dal menu o Esc lo richiudono (Esc non chiude il pannello finché il menu è aperto)
+$('#tab-notes').addEventListener('mousedown', e => {
+  if ($('#tab-notes').classList.contains('side-open') && !e.target.closest('#noteSide') && !e.target.closest('#sideToggle')) closeSideOverlay();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && tab === 'notes' && $('#tab-notes').classList.contains('side-open') && !(e.target.closest && e.target.closest('.tnewrow'))) { e.stopImmediatePropagation(); closeSideOverlay(); }
+}, true);
+$('#sideToggle').onclick = () => { $('#tab-notes').classList.toggle('side-open'); if ($('#tab-notes').classList.contains('side-open')) refreshTree(); };
 
 function initNotes() {
   if (!S) return;
   if (!notesInit) {
     notesInit = true;
-    if (S.draft && S.draft.text) {
-      $('#noteText').value = S.draft.text;
-      $('#noteTitle').value = S.draft.title || '';
-      if (S.draft.title) $('#noteTitle').dataset.touched = '1';
+    const d = S.draft || {};
+    if (d.text || d.path) {
+      $('#noteText').value = d.text || '';
+      $('#noteTitle').value = d.title || '';
+      if (d.title) $('#noteTitle').dataset.touched = '1';
+      cur = { path: d.path || null, mtime: d.mtime || null, editable: true };
+      if (cur.path) { $('#noteObs').classList.remove('hidden'); setStatus('Si salva da solo mentre scrivi'); }
     }
-    fillFolders((S.draft && S.draft.folder) || undefined);
-    if (S.draft && S.draft.folder) picked = true;
+    fillFolders(d.folder || '');
+    if (d.folder) { picked = true; revealFolder(d.folder); }
+    if (d.text && !cur.path && !picked) runSuggest();
+    else if (d.text && folderKnown()) scheduleSave(500); // bozza non ancora scritta nel vault
+    setNoteView(pickView());
   } else fillFolders();
-  if (S.draft && S.draft.text && !sug) runSuggest();
+  refreshTree();
 }
 
 $('#noteText').addEventListener('input', () => {
+  pending = true;
   clearTimeout(sugTimer);
-  sugTimer = setTimeout(runSuggest, 1500);
-  $('#noteStatus').textContent = ''; saveDraft();
+  if (!cur.path && !picked) sugTimer = setTimeout(runSuggest, 1500);
+  saveDraft(); scheduleSave();
 });
-$('#noteText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); } });
-$('#noteTitle').addEventListener('input', e => { e.target.dataset.touched = e.target.value ? '1' : ''; saveDraft(); });
+$('#noteTitle').addEventListener('input', e => { e.target.dataset.touched = e.target.value ? '1' : ''; pending = true; saveDraft(); scheduleSave(); });
 $('#folderSel').addEventListener('change', e => {
   picked = true;
   $('#newFolder').classList.toggle('hidden', e.target.value !== NEW);
-  if (e.target.value === NEW) $('#newFolder').focus();
+  if (e.target.value === NEW) { $('#newFolder').focus(); return; }
+  if (e.target.value) { pending = true; scheduleSave(200); } // sposta la pagina (o la crea) nella cartella scelta
   saveDraft();
 });
+// nuova cartella dal menu: la creo solo a nome finito (Invio o uscita dal campo), non a ogni lettera
+$('#newFolder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); picked = true; pending = true; saveNow(); focusNote(); } });
+$('#newFolder').addEventListener('change', () => { picked = true; pending = true; scheduleSave(200); });
+document.addEventListener('keydown', e => {
+  if (tab !== 'notes') return;
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (e.target === live || e.target.id === 'noteText')) { e.preventDefault(); pending = true; saveNow(); }
+  if ((e.key === 'n' || e.key === 'N') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); newPage(cur.path ? currentFolder() : ''); }
+});
+// salvataggio periodico di sicurezza + albero aggiornato con le modifiche fatte in Obsidian
+setInterval(() => { if (pending && !saving) saveNow(); }, 20000);
+setInterval(() => { if (tab === 'notes' && notesInit && !document.hidden) refreshTree(); }, 30000);
+api.on('panel-closing', () => { if (notesInit) flushNote(); });
 
-async function saveNote() {
-  const text = $('#noteText').value.trim();
-  const sel = $('#folderSel').value;
-  const folder = sel === NEW ? $('#newFolder').value.trim() : sel;
-  const st = $('#noteStatus');
-  st.className = 'sub';
-  if (!text) { st.textContent = 'Scrivi qualcosa prima.'; return; }
-  if (!folder) { st.textContent = 'Dai un nome alla nuova cartella.'; $('#newFolder').focus(); return; }
-  $('#noteSave').disabled = true;
-  const r = await api.invoke('notes:save', { text, folder, title: $('#noteTitle').value.trim() });
-  $('#noteSave').disabled = false;
-  if (!r.ok) { st.textContent = '⚠️ ' + r.error; return; }
-  $('#noteText').value = ''; $('#noteTitle').value = ''; $('#noteTitle').dataset.touched = '';
-  $('#newFolder').value = ''; sug = null; sugText = ''; picked = false; sugSeq++;
-  $('#suggest').textContent = '📁 Scrivi qualcosa e ti suggerisco la cartella…';
-  st.className = 'sub ok'; st.textContent = '✅ Salvato in ' + r.path;
-  fillFolders(folder);
+// ---------- editor: barra di formattazione, Scrivi / Leggi, scorciatoie ----------
+// La textarea resta la fonte: il testo salvato è markdown puro. Ogni modifica passa da editText(),
+// che usa execCommand('insertText') (resta nello stack di Ctrl+Z) e fa partire l'evento input (autosalvataggio).
+let viewMode = 'write'; // 'write' | 'read' nella pagina aperta
+const userMode = { w: null, r: null }; // ultima scelta Scrivi/Leggi per la sessione: per pagine modificabili (w) e di sola lettura (r)
+
+// ---------- editor live (Scrivi): il DOM è la vista, la textarea nascosta è il modello (testo = markdown puro) ----------
+// Ogni riga è <div class="ln">: il textContent della riga è il markdown grezzo, quindi il testo = righe unite da \n.
+// Il cursore è un offset nel testo (come quello della textarea): così le operazioni di formattazione lavorano sulla stringa.
+const live = $('#noteLive');
+const hist = { undo: [], redo: [], last: null, t: 0 };
+let liveComposing = false;
+
+const ESC = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const INL = /`([^`\n]+)`|\[\[([^\]\n]+)\]\]|\[([^\]\n]+)\]\(([^)\s\n]+)\)|\*\*([^*\n]+?)\*\*|~~([^~\n]+?)~~|(?<![*\w])\*([^*\s][^*\n]*?)\*(?!\*)|(?<![\w])_([^_\s][^_\n]*?)_(?!\w)/g;
+// inline: ogni pezzo grezzo finisce nell'HTML (il testo non cambia), i delimitatori stanno in span.mk
+function inlineLive(s) {
+  let out = '', last = 0, m;
+  INL.lastIndex = 0;
+  while ((m = INL.exec(s))) {
+    out += ESC(s.slice(last, m.index));
+    if (m[1] != null) out += `<span class="ic"><span class="mk">\`</span>${ESC(m[1])}<span class="mk">\`</span></span>`;
+    else if (m[2] != null) out += `<span class="wl"><span class="mk">[[</span>${ESC(m[2])}<span class="mk">]]</span></span>`;
+    else if (m[3] != null) out += `<span class="lk"><span class="mk">[</span>${ESC(m[3])}<span class="mk">](${ESC(m[4])})</span></span>`;
+    else if (m[5] != null) out += `<span class="bd"><span class="mk">**</span>${ESC(m[5])}<span class="mk">**</span></span>`;
+    else if (m[6] != null) out += `<span class="st"><span class="mk">~~</span>${ESC(m[6])}<span class="mk">~~</span></span>`;
+    else if (m[7] != null) out += `<span class="it"><span class="mk">*</span>${ESC(m[7])}<span class="mk">*</span></span>`;
+    else out += `<span class="it"><span class="mk">_</span>${ESC(m[8])}<span class="mk">_</span></span>`;
+    last = INL.lastIndex;
+  }
+  return out + ESC(s.slice(last));
 }
-$('#noteSave').onclick = saveNote;
+// una riga -> <div class="ln ..."> (solo markup: il testo resta identico al sorgente)
+function lineOuter(raw, active) {
+  let cls = '', ind = '', mk = '', num = '', m;
+  if ((m = raw.match(/^(#{1,6}) /))) { cls = ' h' + Math.min(m[1].length, 3); mk = m[0]; }
+  else if ((m = raw.match(/^([ \t]*)([-*+]) \[([ xX])\] /))) { ind = m[1]; mk = m[0].slice(ind.length); cls = ' li task' + (m[3] !== ' ' ? ' done' : ''); }
+  else if ((m = raw.match(/^([ \t]*)([-*+]) /))) { ind = m[1]; mk = m[0].slice(ind.length); cls = ' li'; }
+  else if ((m = raw.match(/^([ \t]*)(\d+)[.)] /))) { ind = m[1]; mk = m[0].slice(ind.length); cls = ' li ol'; num = m[2]; }
+  else if ((m = raw.match(/^([ \t]*)> ?/))) { ind = m[1]; mk = m[0].slice(ind.length); cls = ' quote'; }
+  const d = Math.floor(ind.replace(/\t/g, '  ').length / 2);
+  const body = raw.slice(ind.length + mk.length);
+  const inner = (ind ? `<span class="ind">${ESC(ind)}</span>` : '') + (mk ? `<span class="mk">${ESC(mk)}</span>` : '') + inlineLive(body);
+  return `<div class="ln${cls}${active ? ' active' : ''}"${cls.includes('li') ? ` style="--d:${d}"` : ''}${num ? ` data-n="${num}"` : ''}>${inner || '<br>'}</div>`;
+}
+// testo dal DOM: una riga per figlio (con DOM normale è sempre una riga per div.ln)
+const serializeLive = () => [...live.childNodes].map(n => n.textContent).join('\n');
+// offset globale (nel testo) di un punto del DOM
+function offsetOf(node, off) {
+  const kids = [...live.children];
+  let base = 0;
+  if (node === live) {
+    for (let i = 0; i < off && i < kids.length; i++) base += kids[i].textContent.length + 1;
+    return Math.min(base, serializeLive().length);
+  }
+  const ln = (node.nodeType === 1 ? node : node.parentNode).closest('.ln');
+  if (!ln) return 0;
+  for (const k of kids) { if (k === ln) break; base += k.textContent.length + 1; }
+  const r = document.createRange();
+  r.selectNodeContents(ln); r.setEnd(node, off);
+  return base + r.toString().length;
+}
+// offset globale -> punto del DOM (dentro la riga, nel nodo di testo giusto)
+function posAt(off) {
+  const kids = [...live.children];
+  if (!kids.length) return { node: live, off: 0 };
+  let acc = 0;
+  for (let i = 0; i < kids.length; i++) {
+    const len = kids[i].textContent.length;
+    if (off <= acc + len || i === kids.length - 1) {
+      const local = Math.min(Math.max(off - acc, 0), len);
+      const w = document.createTreeWalker(kids[i], NodeFilter.SHOW_TEXT);
+      let a = 0, n, last = null;
+      while ((n = w.nextNode())) { last = n; if (local <= a + n.length) return { node: n, off: local - a }; a += n.length; }
+      return last ? { node: last, off: last.length } : { node: kids[i], off: 0 };
+    }
+    acc += len + 1;
+  }
+  return { node: live, off: 0 };
+}
+function curSel() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return null;
+  const r = sel.getRangeAt(0);
+  if (!live.contains(r.startContainer) || !live.contains(r.endContainer)) return null;
+  return { s: offsetOf(r.startContainer, r.startOffset), e: offsetOf(r.endContainer, r.endOffset) };
+}
+function setLiveSel(s, e = s) {
+  const a = posAt(s), b = posAt(e);
+  const r = document.createRange();
+  r.setStart(a.node, a.off); r.setEnd(b.node, b.off);
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+}
+// la textarea (modello) prende la selezione del DOM: così le operazioni di formattazione la leggono
+function syncSel() {
+  const s = curSel(), ta = $('#noteText');
+  if (s && ta.value.length >= s.e) ta.setSelectionRange(s.s, s.e);
+}
+// riga attiva = quella del cursore: lì i marcatori si vedono
+function updateActive() {
+  const kids = [...live.children], sel = window.getSelection();
+  let idx = -1;
+  if (document.activeElement === live && sel && sel.focusNode && live.contains(sel.focusNode)) {
+    const n = sel.focusNode;
+    const ln = n === live ? (kids[sel.focusOffset] || kids[kids.length - 1]) : (n.nodeType === 1 ? n : n.parentNode).closest('.ln');
+    idx = kids.indexOf(ln);
+  }
+  kids.forEach((k, i) => k.classList.toggle('active', i === idx));
+}
+// ridisegna tutto dal modello (textarea) e rimette il cursore
+function paint(s, e) {
+  const ta = $('#noteText');
+  live.contentEditable = ta.readOnly ? 'false' : 'plaintext-only';
+  setEmptyFlag(ta.value);
+  live.innerHTML = ta.value.split('\n').map(l => lineOuter(l, false)).join('');
+  if (s != null) setLiveSel(s, e ?? s);
+  updateActive();
+}
+// scrive il nuovo testo nel modello: textarea + disegno + evento input (autosalvataggio)
+function commitModel(text, s, e) {
+  const ta = $('#noteText');
+  ta.value = text; ta.setSelectionRange(s, e);
+  hist.last = { text, s, e };
+  paint(s, e);
+  ta.dispatchEvent(new Event('input'));
+}
+function setEmptyFlag(text) { if (text) delete live.dataset.empty; else live.dataset.empty = '1'; }
+function pushUndo() { hist.undo.push(hist.last); if (hist.undo.length > 300) hist.undo.shift(); hist.redo = []; }
+function resetHist() { hist.undo = []; hist.redo = []; hist.last = null; hist.t = 0; }
+// caricamento da fuori (pagina aperta, cambio modalità): ricostruisce solo se il testo è cambiato
+function syncExternal() {
+  const ta = $('#noteText');
+  if (!hist.last || hist.last.text !== ta.value) { resetHist(); hist.last = { text: ta.value, s: ta.selectionStart, e: ta.selectionEnd }; }
+  paint(ta.selectionStart, ta.selectionEnd);
+}
+function applyState(st) { hist.t = 0; commitModel(st.text, st.s, st.e); }
+function undo() { if (!hist.undo.length) return; hist.redo.push(hist.last); applyState(hist.undo.pop()); }
+function redo() { if (!hist.redo.length) return; hist.undo.push(hist.last); applyState(hist.redo.pop()); }
+function focusNote() { if (viewMode === 'write') live.focus({ preventScroll: true }); }
+
+// modifica dal DOM (digitazione, cancellazione): se la riga è normale si ridisegna solo quella, altrimenti tutto
+function onLiveInput(e) {
+  if (liveComposing || (e && e.isComposing)) return;
+  const ta = $('#noteText');
+  const s0 = curSel();
+  if (!s0) return;
+  const now = Date.now();
+  if (now - hist.t > 500) pushUndo(); // digitazione raggruppata: una voce di annulla ogni 500 ms di pausa
+  hist.t = now;
+  const text = serializeLive();
+  const kids = [...live.childNodes];
+  const canon = kids.length > 0 && kids.every(n => n.nodeType === 1 && n.classList.contains('ln'));
+  if (canon) {
+    const idx = text.slice(0, s0.s).split('\n').length - 1;
+    const el = live.children[idx];
+    el.outerHTML = lineOuter(text.split('\n')[idx], false);
+  } else live.innerHTML = text.split('\n').map(l => lineOuter(l, false)).join('');
+  setEmptyFlag(text);
+  setLiveSel(s0.s, s0.e);
+  updateActive();
+  hist.last = { text, s: s0.s, e: s0.e };
+  ta.value = text; ta.setSelectionRange(s0.s, s0.e);
+  ta.dispatchEvent(new Event('input'));
+}
+
+function editText(a, b, text, selA, selB) {
+  const ta = $('#noteText');
+  if (ta.readOnly) return;
+  pushUndo(); hist.t = 0;
+  const nv = ta.value.slice(0, a) + text + ta.value.slice(b);
+  const p = a + text.length;
+  commitModel(nv, selA ?? p, selB ?? selA ?? p);
+}
+
+const lineStartAt = (v, p) => p <= 0 ? 0 : v.lastIndexOf('\n', p - 1) + 1;
+const lineEndAt = (v, p) => { const i = v.indexOf('\n', p); return i < 0 ? v.length : i; };
+// righe coperte dalla selezione (se finisce a inizio riga, quella riga non conta)
+function blockBounds(v, s, e) {
+  const endPos = e > s && v[e - 1] === '\n' ? e - 1 : e;
+  return [lineStartAt(v, s), lineEndAt(v, endPos)];
+}
+
+const LINE_MK = { h1: '# ', h2: '## ', h3: '### ', ul: '- ', ol: '1. ', task: '- [ ] ', quote: '> ' };
+const MARK_RE = /^(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )/;
+function markKind(m) {
+  if (m === '# ') return 'h1';
+  if (m === '## ') return 'h2';
+  if (m === '### ') return 'h3';
+  if (/^[-*+] \[[ xX]\] $/.test(m)) return 'task';
+  if (/^[-*+] $/.test(m)) return 'ul';
+  if (/^\d+[.)] $/.test(m)) return 'ol';
+  if (m === '> ') return 'quote';
+  return '';
+}
+
+// stile inline: racchiude la selezione; se è già racchiusa la toglie; senza selezione inserisce i marcatori
+function wrapInline(open, close) {
+  const ta = $('#noteText'); if (ta.readOnly) return;
+  const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, sel = v.slice(s, e);
+  const L = open.length, R = close.length;
+  const star = open === '*' && (v[s - 2] === '*' || v[e + 1] === '*'); // "*" dentro "**" non è corsivo
+  if (!star && v.slice(s - L, s) === open && v.slice(e, e + R) === close && s >= L) return editText(s - L, e + R, sel, s - L, e - L);
+  if (sel.length >= L + R && sel.startsWith(open) && sel.endsWith(close)) {
+    const inner = sel.slice(L, sel.length - R);
+    return editText(s, e, inner, s, s + inner.length);
+  }
+  if (!sel) return editText(s, s, open + close, s + L, s + L);
+  editText(s, e, open + sel + close, s + L, e + L);
+}
+
+// stile di riga: applica a ogni riga selezionata; se tutte l'hanno già, lo toglie; sostituisce titolo/elenco diverso
+function applyLine(kind) {
+  const ta = $('#noteText'); if (ta.readOnly) return;
+  const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+  const [ls, le] = blockBounds(v, s, e);
+  const parsed = v.slice(ls, le).split('\n').map(l => {
+    const ind = l.match(/^[ \t]*/)[0], rest = l.slice(ind.length);
+    const mk = (rest.match(MARK_RE) || [''])[0];
+    return { ind, body: rest.slice(mk.length), k: markKind(mk) };
+  });
+  const add = !!LINE_MK[kind] && !parsed.every(p => p.k === kind);
+  const out = parsed.map((p, i) => p.ind + (add ? (kind === 'ol' ? `${i + 1}. ` : LINE_MK[kind]) : '') + p.body);
+  const block = out.join('\n');
+  if (block === v.slice(ls, le)) return;
+  const caret = ls + out[0].length;
+  editText(ls, le, block, s === e ? caret : ls, s === e ? caret : ls + block.length);
+}
+
+function insertLink() {
+  const ta = $('#noteText'); if (ta.readOnly) return;
+  const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, sel = v.slice(s, e);
+  if (/^https?:\/\/\S+$/.test(sel)) return editText(s, e, `[link](${sel})`, s + 1, s + 5);
+  if (sel) return editText(s, e, `[${sel}](url)`, s + sel.length + 3, s + sel.length + 6);
+  editText(s, s, '[testo](url)', s + 1, s + 6);
+}
+
+function runFmt(f) {
+  if (viewMode === 'write') { focusNote(); syncSel(); }
+  if (f === 'bold') wrapInline('**', '**');
+  else if (f === 'italic') wrapInline('*', '*');
+  else if (f === 'strike') wrapInline('~~', '~~');
+  else if (f === 'link') insertLink();
+  else applyLine(f);
+}
+
+// Enter dentro un elenco: continua l'elenco; su una voce vuota toglie il marcatore
+const LIST_RE = /^([ \t]*)(- \[[ xX]\] |[-*+] |\d+[.)] |> )(.*)$/;
+function listEnter(v, s) {
+  const ls = lineStartAt(v, s), le = lineEndAt(v, s);
+  const m = v.slice(ls, le).match(LIST_RE);
+  if (!m) return false;
+  const [, ind, mk, body] = m;
+  // voce vuota: via il marcatore e si va a capo, così la riga vuota separa l'elenco dal resto
+  if (!body.trim()) { editText(ls, le, '\n'); return true; }
+  let next = mk;
+  const num = mk.match(/^(\d+)([.)] )$/);
+  if (num) next = (+num[1] + 1) + num[2];
+  if (/\[[xX]\]/.test(mk)) next = mk.replace(/\[[xX]\]/, '[ ]');
+  editText(s, s, '\n' + ind + next);
+  return true;
+}
+
+// Tab / Shift+Tab: su righe di elenco o selezione multi-riga indenta di 2 spazi, altrove inserisce 2 spazi
+function indentLines(shift) {
+  const ta = $('#noteText');
+  const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+  const [ls, le] = blockBounds(v, s, e);
+  const lines = v.slice(ls, le).split('\n');
+  const changed = lines.map(l => shift ? l.replace(/^( {1,2}|\t)/, '') : '  ' + l);
+  const block = changed.join('\n');
+  const delta0 = changed[0].length - lines[0].length;
+  const multi = s !== e && v.slice(s, e).includes('\n');
+  editText(ls, le, block, multi ? ls : Math.max(ls, s + delta0), multi ? ls + block.length : Math.max(ls, e + delta0));
+}
+
+live.addEventListener('keydown', e => {
+  if (e.isComposing || liveComposing) return;
+  syncSel();
+  const ta = $('#noteText');
+  if (ta.readOnly) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const v = ta.value, s = ta.selectionStart, en = ta.selectionEnd;
+  if (mod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY')) { // annulla / ripeti: li gestisce la pagina (il DOM riscritto rompe quelli nativi)
+    e.preventDefault();
+    if (e.code === 'KeyY' || e.shiftKey) redo(); else undo();
+    return;
+  }
+  if (e.key === 'Enter') { // Invio: sempre gestito qui (continua elenco / Maiusc+Invio a capo semplice)
+    e.preventDefault();
+    if (mod) return; // Ctrl+Invio = salva (handler del documento)
+    if (!e.shiftKey && s === en && listEnter(v, s)) return;
+    editText(s, en, '\n');
+    return;
+  }
+  if (e.key === 'Backspace' && !mod && !e.altKey && s === en) {
+    const ls = lineStartAt(v, s);
+    const mk = (v.slice(ls, lineEndAt(v, s)).match(/^([ \t]*)(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )/) || [])[0];
+    const ind = mk && mk.match(/^[ \t]*/)[0].length;
+    if (mk && s === ls + mk.length) { e.preventDefault(); return editText(ls + ind, s, ''); } // dopo il marcatore: prima via il marcatore
+    if (s === ls && s > 0) { e.preventDefault(); return editText(s - 1, s, ''); } // inizio riga: unisce alla riga sopra
+  }
+  if ((e.key === 'Backspace' || e.key === 'Delete' || (e.key.length === 1 && !mod)) && s !== en && v.slice(s, en).includes('\n')) {
+    e.preventDefault(); // selezione su più righe: sostituzione fatta sul testo, non sul DOM
+    return editText(s, en, e.key.length === 1 ? e.key : '');
+  }
+  if (mod && !e.altKey) {
+    const c = e.code, sh = e.shiftKey;
+    let done = true;
+    if (!sh && c === 'KeyB') wrapInline('**', '**');
+    else if (!sh && c === 'KeyI') wrapInline('*', '*');
+    else if (sh && c === 'KeyX') wrapInline('~~', '~~');
+    else if (!sh && c === 'KeyK') insertLink();
+    else if (!sh && /^Digit[123]$/.test(c)) { e.stopPropagation(); applyLine(['h1', 'h2', 'h3'][+c.slice(5) - 1]); } // in pagina Ctrl+1/2/3 sono titoli, non la dimensione finestra
+    else if (!sh && c === 'Digit0') applyLine(null);
+    else if (sh && c === 'Digit8') applyLine('ul');
+    else if (sh && c === 'Digit7') applyLine('ol');
+    else if (sh && c === 'Digit9') applyLine('task');
+    else done = false;
+    if (done) e.preventDefault();
+    return;
+  }
+  if (e.key === 'Tab' && !mod && !e.altKey) {
+    e.preventDefault(); // Tab resta nell'editor: indenta (elenchi / selezione) o inserisce 2 spazi
+    const inList = LIST_RE.test(v.slice(lineStartAt(v, s), lineEndAt(v, s)));
+    const multi = v.slice(s, en).includes('\n');
+    if (!inList && !multi) { if (!e.shiftKey) editText(s, en, '  '); return; }
+    indentLines(e.shiftKey);
+  }
+});
+// il cursore si muove: aggiorna riga attiva e copia la selezione nel modello
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement !== live) return;
+  updateActive(); syncSel();
+});
+live.addEventListener('blur', () => [...live.children].forEach(k => k.classList.remove('active')));
+live.addEventListener('input', onLiveInput);
+live.addEventListener('compositionstart', () => { liveComposing = true; });
+live.addEventListener('compositionend', () => { liveComposing = false; onLiveInput(); });
+// incolla / taglia / trascina: sempre come testo semplice, su più righe, passando dal modello
+live.addEventListener('paste', e => {
+  e.preventDefault();
+  const t = (e.clipboardData.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+  syncSel(); const s = curSel(); if (s) editText(s.s, s.e, t);
+});
+live.addEventListener('cut', e => {
+  const s = curSel(); e.preventDefault();
+  if (!s || s.s === s.e) return;
+  e.clipboardData.setData('text/plain', $('#noteText').value.slice(s.s, s.e));
+  editText(s.s, s.e, '');
+});
+live.addEventListener('drop', e => e.preventDefault());
+live.addEventListener('dragover', e => e.preventDefault());
+// l'annulla nativo del browser non va usato: lo gestisce la pagina (Ctrl+Z sopra)
+live.addEventListener('beforeinput', e => { if (e.inputType.startsWith('history') || e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault(); });
+// clic sulla casella di una checklist (nella rientranza a sinistra): spunta / togli nel testo
+live.addEventListener('mousedown', e => {
+  const ln = e.target.closest && e.target.closest('.ln.task');
+  if (!ln || !cur.editable) return;
+  const pad = parseFloat(getComputedStyle(ln).paddingLeft);
+  if (e.clientX - ln.getBoundingClientRect().left > pad) return;
+  e.preventDefault();
+  const ta = $('#noteText'); if (ta.readOnly) return;
+  const idx = [...live.children].indexOf(ln);
+  const lines = ta.value.split('\n');
+  const mm = lines[idx] && lines[idx].match(/^([ \t]*[-*+] \[)([ xX])\]/);
+  if (!mm) return;
+  const off = lines.slice(0, idx).reduce((n, l) => n + l.length + 1, 0);
+  const cs = curSel() || { s: 0, e: 0 };
+  editText(off + mm[1].length, off + mm[1].length + 1, mm[2] === ' ' ? 'x' : ' ', cs.s, cs.e);
+});
+
+function renderNoteView() {
+  $('#noteView').innerHTML = mdNote($('#noteText').value) || '<p class="empty">Pagina vuota</p>';
+}
+
+// Scrivi (editor live) / Leggi (pagina renderizzata)
+function setNoteView(mode, remember) {
+  if (remember) userMode[cur.editable ? 'w' : 'r'] = mode;
+  viewMode = mode;
+  const read = mode === 'read';
+  $('#noteText').classList.add('hidden');
+  live.classList.toggle('hidden', read);
+  syncExternal();
+  $('#fmtBar').classList.toggle('hidden', read);
+  const rv = $('#noteView');
+  rv.classList.toggle('hidden', !read);
+  rv.classList.toggle('ro', !cur.editable);
+  if (read) renderNoteView();
+  $('#fmtBar').querySelectorAll('button').forEach(b => { b.disabled = !cur.editable; });
+  $('#noteMode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+}
+
+// vista iniziale: pagina vuota -> Scrivi; poi l'ultima scelta della sessione (per tipo di pagina); di default
+// le pagine modificabili partono in Scrivi e quelle di sola lettura in Leggi
+function pickView() {
+  const ro = !cur.editable;
+  if (!ro && !$('#noteText').value.trim()) return 'write';
+  return userMode[ro ? 'r' : 'w'] || (ro ? 'read' : 'write');
+}
+
+$('#fmtBar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); }); // tiene il focus nella textarea
+$('#fmtBar').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if (b && !b.disabled) runFmt(b.dataset.f); });
+$('#noteMode').addEventListener('mousedown', e => e.preventDefault());
+$('#noteMode').addEventListener('click', e => {
+  const b = e.target.closest('button[data-m]');
+  if (!b) return;
+  setNoteView(b.dataset.m, true);
+  if (b.dataset.m === 'write') focusNote();
+});
+document.addEventListener('keydown', e => {
+  if (tab !== 'notes' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyE') return;
+  e.preventDefault();
+  setNoteView(viewMode === 'read' ? 'write' : 'read', true);
+  if (viewMode === 'write') focusNote();
+});
+
+// Leggi: clic sul quadratino spunta/togli la voce nel testo (solo pagine modificabili) e salva
+function toggleTask(ln) {
+  const ta = $('#noteText'); if (ta.readOnly) return;
+  const lines = ta.value.split('\n');
+  const m = lines[ln] && lines[ln].match(/^(\s*[-*+] \[)([ xX])\]/);
+  if (!m) return;
+  const off = lines.slice(0, ln).reduce((n, l) => n + l.length + 1, 0);
+  const a = off + m[1].length;
+  editText(a, a + 1, m[2] === ' ' ? 'x' : ' ');
+  scheduleSave(300);
+  renderNoteView();
+}
+$('#noteView').addEventListener('click', e => {
+  const lnk = e.target.closest('.lnk');
+  if (lnk) return api.invoke('open:url', lnk.dataset.url);
+  const cb = e.target.closest('.cb');
+  if (cb && cur.editable) toggleTask(+cb.dataset.ln);
+});
+
+// markdown -> HTML per la lettura. Prima si escapa tutto (niente HTML dal testo); frontmatter YAML nascosto.
+function mdNote(src) {
+  const lines = String(src || '').split('\n');
+  const hide = new Set();
+  if (lines[0] && lines[0].trim() === '---') {
+    const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+    if (end > 0) for (let i = 0; i <= end; i++) hide.add(i);
+  }
+  let html = '', para = [], code = null;
+  const flush = () => { if (para.length) { html += `<p>${para.join('<br>')}</p>`; para = []; } };
+  lines.forEach((raw, i) => {
+    if (hide.has(i)) return;
+    const l = esc(raw.replace(/\r$/, ''));
+    if (/^\s*```/.test(raw)) { // blocco di codice
+      if (code) { html += `<pre><code>${code.join('\n')}</code></pre>`; code = null; } else { flush(); code = []; }
+      return;
+    }
+    if (code) { code.push(l); return; }
+    if (!l.trim()) { flush(); return; }
+    let m;
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); const n = Math.min(m[1].length, 4); html += `<h${n}>${inlineNote(m[2])}</h${n}>`; }
+    else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) { flush(); html += '<hr>'; }
+    else if ((m = l.match(/^(\s*)[-*+] \[([ xX])\]\s?(.*)$/))) {
+      flush(); const on = m[2] !== ' ';
+      html += `<div class="li${on ? ' done' : ''}" style="--d:${m[1].length >> 1}"><span class="cb" role="checkbox" aria-checked="${on}" data-ln="${i}">${on ? '☑' : '☐'}</span><span class="lt">${inlineNote(m[3])}</span></div>`;
+    }
+    else if ((m = l.match(/^(\s*)[-*+]\s+(.*)$/))) { flush(); html += `<div class="li" style="--d:${m[1].length >> 1}"><span class="mk">•</span><span class="lt">${inlineNote(m[2])}</span></div>`; }
+    else if ((m = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/))) { flush(); html += `<div class="li" style="--d:${m[1].length >> 1}"><span class="mk">${m[2]}.</span><span class="lt">${inlineNote(m[3])}</span></div>`; }
+    else if ((m = l.match(/^\s*>\s?(.*)$/))) { flush(); html += `<blockquote>${inlineNote(m[1])}</blockquote>`; }
+    else para.push(inlineNote(l));
+  });
+  flush();
+  if (code) html += `<pre><code>${code.join('\n')}</code></pre>`;
+  return html;
+}
+
+// inline: il codice resta intatto; link, [[wikilink]] e URL vanno in "slot" così i marcatori non li alterano
+function inlineNote(s) {
+  const slots = [];
+  const keep = h => { slots.push(h); return `\u0000${slots.length - 1}\u0000`; };
+  const out = s.split(/(`[^`]+`)/).map((part, i) => {
+    if (i % 2) return keep(`<code>${part.slice(1, -1)}</code>`);
+    return part
+      .replace(/\[\[([^\]]+)\]\]/g, (_, t) => keep(`<span class="wl">${t.split('|').pop()}</span>`))
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => /^https?:\/\//i.test(u) ? keep(`<span class="lnk" data-url="${u}">${t}</span>`) : t)
+      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      .replace(/~~([^~]+)~~/g, '<s>$1</s>')
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
+      .replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, '$1<i>$2</i>');
+  }).join('');
+  return out.replace(/\u0000(\d+)\u0000/g, (_, n) => slots[+n]);
+}
 
 // cambio Mock/Official: svuota tutto ciò che è rimasto a schermo dall'altro ambiente (bozze, campi, timer)
+let modeSeq = 0;
 function onModeChange() {
-  clearTimeout(draftTimer); clearTimeout(sugTimer);
-  sug = null; sugSeq++; sugText = ''; picked = false; notesInit = false;
+  modeSeq++; resetHist();
+  clearTimeout(draftTimer); clearTimeout(sugTimer); clearTimeout(saveTimer);
+  sug = null; sugSeq++; sugText = ''; picked = false; notesInit = false; pending = false;
+  cur = { path: null, mtime: null, editable: true }; treeData = null; folderPaths = null; openFolders.clear();
   $('#noteText').value = ''; $('#noteTitle').value = ''; $('#noteTitle').dataset.touched = '';
-  $('#noteStatus').textContent = '';
+  $('#noteText').readOnly = $('#noteTitle').readOnly = false; $('#folderSel').disabled = false;
+  $('#noteRO').classList.add('hidden'); $('#noteObs').classList.add('hidden');
+  setStatus('');
   $('#suggest').className = 'suggest';
   $('#suggest').textContent = '📁 Scrivi qualcosa e ti suggerisco la cartella…';
+  closeSideOverlay(); renderTree();
   $('#addInput').value = '';
+  fq = ''; fproj = ''; $('#fSearch').value = ''; // Mock ha altri progetti
   expanded.clear();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (tab === 'notes') initNotes();
@@ -316,8 +1065,11 @@ function onModeChange() {
 document.querySelectorAll('#modeSw button').forEach(b => b.addEventListener('click', () => api.invoke('mode:set', b.dataset.mode)));
 
 const _setTab = setTab;
-setTab = function (t) { _setTab(t); if (t === 'notes') { initNotes(); setTimeout(() => $('#noteText').focus(), 0); } };
-api.on('state', () => { if (notesInit && tab !== 'notes') fillFolders(); });
+setTab = function (t) {
+  if (tab === 'notes' && t !== 'notes' && notesInit) flushNote();
+  _setTab(t);
+  if (t === 'notes') { initNotes(); setTimeout(() => { if (cur.editable) focusNote(); }, 0); }
+};
 
 // ---------- animazione apertura/chiusura ----------
 const appEl = document.querySelector('.app');
@@ -443,3 +1195,15 @@ function endDrag() {
 document.addEventListener('pointerup', endDrag);
 document.addEventListener('pointercancel', endDrag);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drag) { drag.to = drag.from; endDrag(); e.stopPropagation(); } }, true);
+
+// ---------- dimensione finestra: 1 compatta · 2 un terzo dello schermo · 3 tutto lo schermo ----------
+function applySize(n) {
+  document.body.dataset.size = n;
+  document.querySelectorAll('#sizeSw button').forEach(b => b.classList.toggle('on', +b.dataset.size === n));
+}
+document.querySelectorAll('#sizeSw button').forEach(b => b.addEventListener('click', () => api.invoke('panel:size', +b.dataset.size).then(applySize)));
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && !e.altKey && ['1', '2', '3'].includes(e.key)) { e.preventDefault(); api.invoke('panel:size', +e.key).then(applySize); }
+});
+api.on('panel-size', applySize);
+api.invoke('panel:size').then(applySize);

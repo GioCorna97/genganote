@@ -11,16 +11,19 @@ const { spawn } = require('child_process');
 const { runClaude, extractJSON } = require('./claude');
 
 const MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' };
-const BY_COMPLEXITY = { facile: 'haiku', media: 'sonnet', difficile: 'opus' };
+// Regola: Haiku per tutto ciò che è veloce/semplice, Opus solo quando serve davvero ragionare. Sonnet solo se scelto a mano.
+const BY_COMPLEXITY = { facile: 'haiku', media: 'haiku', difficile: 'opus' };
 const CONTEXT_TURNS = 10;   // ultimi messaggi passati al modello come contesto
 const MAX_CONVERSATIONS = 300;
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
 const AUDIO_EXT = new Set(['.ogg', '.opus', '.oga', '.m4a', '.mp3', '.wav', '.aac', '.flac', '.webm', '.mp4', '.mov', '.mpeg', '.mpga']);
-const WEEKDAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
+const WEEKDAYS =['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 
 const pad = n => String(n).padStart(2, '0');
 const isoDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const todayLabel = d => `${WEEKDAYS[d.getDay()]} ${isoDate(d)}, ore ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const embeds = imgs => (imgs || []).filter(i => i.vault).map(i => `\n![[${i.vault}|360]]`).join('');
 const safeName = s => String(s).replace(/[\\/:*?"<>|#^[\]]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 90) || 'chat';
 
 class AskGengar {
@@ -154,7 +157,7 @@ class AskGengar {
       if (c.vaultFile && c.vaultFile !== target) this._removeFiled(c);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const body = c.messages.map(m => m.role === 'user'
-        ? `**Tu:** ${m.text}${m.files?.length ? `\n_allegati: ${m.files.join(', ')}_` : ''}`
+        ? `**Tu:** ${m.text}${m.files?.length ? `\n_allegati: ${m.files.join(', ')}_` : ''}${embeds(m.images)}`
         : `**Gengar${m.model ? ` (${m.model})` : ''}:** ${m.text}`).join('\n\n');
       const md = `---
 tags: [ask-gengar, chat]
@@ -182,8 +185,26 @@ ${body}
     const name = safeName(f.name);
     const file = path.join(this.attachDir, `${Date.now()}-${name}`);
     fs.writeFileSync(file, data);
-    const kind = AUDIO_EXT.has(path.extname(name).toLowerCase()) ? 'audio' : 'file';
+    const ext = path.extname(name).toLowerCase();
+    const kind = AUDIO_EXT.has(ext) ? 'audio' : IMAGE_EXT.has(ext) ? 'image' : 'file';
     return { name, path: file, kind };
+  }
+
+  // Copia le immagini nel vault (<askFolder>/allegati) così le note Obsidian le mostrano con ![[file]].
+  _imagesToVault(images) {
+    const vault = this.cfg.vaultPath;
+    return images.map(a => {
+      const out = { name: a.name, path: a.path, vault: null };
+      if (!vault) return out;
+      try {
+        const dir = path.join(vault, this.cfg.askFolder || 'Ask Gengar', 'allegati');
+        fs.mkdirSync(dir, { recursive: true });
+        const base = path.basename(a.path);
+        fs.copyFileSync(a.path, path.join(dir, base));
+        out.vault = base;
+      } catch (e) { console.error('[ask image]', e.message); }
+      return out;
+    });
   }
 
   // Trascrizione locale con Whisper: processo separato con Node di sistema (vedi src/transcribe.js).
@@ -272,16 +293,24 @@ Rispondi SOLO con JSON: {"cluster":"nome","nuovo":true|false}`;
 
       const recent = conv.messages.slice(-CONTEXT_TURNS)
         .map(m => `${m.role === 'user' ? 'Utente' : 'Gengar'}: ${m.text}`).join('\n');
-      const msg = text || `(allegati: ${saved.map(a => a.name).join(', ')})`;
+      const images = this._imagesToVault(saved.filter(a => a.kind === 'image'));
+      const others = saved.filter(a => a.kind !== 'image');
+      const msg = text || (images.length && !others.length
+        ? `(${images.length > 1 ? `${images.length} immagini` : 'immagine'}: guardala e dimmi cosa ne ricavi)`
+        : `(allegati: ${saved.map(a => a.name).join(', ')})`);
       const t = await this.triage(msg);
       const key = MODELS[choice] ? choice : BY_COMPLEXITY[t.complessita];
       if (!conv.messages.length) conv.title = this._titleOf([{ role: 'user', text: msg }]);
-      conv.messages.push({ role: 'user', text: msg, ts: ts.toISOString(), files: saved.map(a => a.name) });
+      conv.messages.push({ role: 'user', text: msg, ts: ts.toISOString(), files: others.map(a => a.name), images });
       conv.updatedAt = ts.toISOString();
 
       const vault = this.cfg.vaultPath;
       const todos = this.engine.chatTodos();
       const fileList = saved.filter(a => a.kind === 'file').map(a => `- ${a.path}  (${a.name})`).join('\n');
+      const imgList = images.map(a => `- ${a.path}  (${a.name})`).join('\n');
+      // immagini dei messaggi precedenti della chat: restano disponibili come contesto
+      const prevImgs = conv.messages.slice(0, -1).flatMap(m => m.images || []).filter(a => fs.existsSync(a.path)).slice(-6)
+        .map(a => `- ${a.path}  (${a.name})`).join('\n');
       const trList = transcripts.map(t => `[${t.name}]\n${t.text || '(silenzio o nessun parlato riconosciuto)'}`).join('\n\n');
       const prompt = `Sei Gengar, l'assistente personale di ${this.cfg.userName}: un consulente con moltissime call che fa fatica a starci dietro.
 Il tuo compito: aiutarlo a capire cosa fare, in che ordine, a prepararlo alle cose, e rispondere a qualsiasi altra domanda.
@@ -292,7 +321,10 @@ FONTI (sola lettura, con Read/Grep/Glob):
 - Riassunti delle chiamate Granola: cartella "${this.notesDir}" (un file .md per chiamata, nome "YYYY-MM-DD - titolo.md"). È la fonte più aggiornata.
 ${vault ? `- Second brain Obsidian: "${vault}". Trascrizioni in "Granola/Transcripts". Le note giornaliere YYYY-MM-DD.md sono enormi: usa Grep, non leggerle intere.` : ''}
 Cerca nelle fonti solo se la domanda lo richiede (persone, progetti, cosa è stato detto). Per le priorità bastano i to-do qui sotto.
-${fileList ? `- Allegati dell'utente: leggili con il tool Read (funzionano anche immagini e PDF):\n${fileList}\n` : ''}
+${fileList ? `- Allegati dell'utente: leggili con il tool Read (funzionano anche PDF):\n${fileList}\n` : ''}
+${imgList ? `IMMAGINI / SCREENSHOT ALLEGATI A QUESTO MESSAGGIO: PRIMA di rispondere aprile TUTTE con il tool Read (vedi l'immagine).
+Usale come contesto: leggi testo, numeri, nomi, errori, interfacce; se servono, incrocia con to-do e fonti.
+${imgList}\n` : ''}${prevImgs ? `Immagini inviate prima in questa chat (aprile con Read solo se la domanda vi fa riferimento):\n${prevImgs}\n` : ''}
 ${trList ? `TRASCRIZIONI DEGLI AUDIO (fatte in locale con Whisper, possono avere errori):\n${trList}\n` : ''}
 SEI L'ORCHESTRATORE: per ricerche nelle fonti delega al sottoagente "ricercatore" tramite il tool Agent;
 se servono più ricerche indipendenti lancia più ricercatori in parallelo. Tu ragioni, sintetizzi e decidi.
@@ -328,7 +360,7 @@ ${msg}`;
 
       conv.messages.push({ role: 'assistant', text: answer, model: key, ts: new Date().toISOString() });
       conv.updatedAt = new Date().toISOString();
-      this._logVault(msg, answer, key, t.rilevante, ts, saved.map(a => a.name));
+      this._logVault(msg, answer, key, t.rilevante, ts, others.map(a => a.name), images);
       if (conv.cluster) this._fileConversation(conv);
       else if (!conv.dismissed && !conv.suggestion && conv.messages.length >= 2) {
         conv.suggestion = await this._suggestCluster(conv);
@@ -344,7 +376,7 @@ ${msg}`;
   }
 
   // Log giornaliero nel vault. I messaggi non rilevanti restano nel file ma con tag #non-rilevante.
-  _logVault(q, a, model, rilevante, ts, files = []) {
+  _logVault(q, a, model, rilevante, ts, files = [], images = []) {
     const vault = this.cfg.vaultPath;
     if (!vault) return;
     try {
@@ -357,7 +389,7 @@ ${msg}`;
       }
       const hhmm = `${pad(ts.getHours())}:${pad(ts.getMinutes())}`;
       const tag = rilevante ? '' : ' · #non-rilevante';
-      const att = files.length ? `\n_allegati: ${files.join(', ')}_` : '';
+      const att = (files.length ? `\n_allegati: ${files.join(', ')}_` : '') + embeds(images);
       fs.appendFileSync(file, `\n## ${hhmm} · ${model}${tag}\n**Tu:** ${q}${att}\n\n**Gengar:** ${a}\n`);
     } catch (e) {
       console.error('[ask vault]', e.message);

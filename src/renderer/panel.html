@@ -2,30 +2,39 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>GengaNote</title>
 <link rel="stylesheet" href="panel.css">
 </head>
 <body>
 <div class="app">
   <header>
-    <div class="brand"><img class="logo" id="logo" src="assets/gengar-closed.png" alt=""><div><b>GengaNote</b><div class="sub" id="syncLabel">…</div></div></div>
+    <div class="brand"><img class="logo" id="logo" src="assets/gengar-closed.png" alt=""><div class="brandtxt"><b>GengaNote</b><div class="sub" id="syncLabel">…</div></div></div>
     <div class="hbtns">
-      <div class="modesw" id="modeSw" title="Mock: dati finti per screenshot e video · Official: i tuoi dati"><button data-mode="mock">Mock</button><button data-mode="official">Official</button></div>
+      <div class="seg mini modesw" id="modeSw" title="Mock: dati finti per screenshot e video · Official: i tuoi dati"><button data-mode="mock">Mock</button><button data-mode="official">Official</button></div>
+      <div class="seg mini sizesw" id="sizeSw" title="Dimensione finestra (Ctrl+1 / 2 / 3)"><button data-size="1" title="Compatta">1</button><button data-size="2" title="Un terzo dello schermo">2</button><button data-size="3" title="Tutto lo schermo">3</button></div>
       <button id="syncBtn" class="icon" title="Sincronizza Granola ora">↻</button>
       <button id="closeBtn" class="icon" title="Chiudi (Esc)">✕</button>
     </div>
   </header>
 
   <nav class="tabs">
+    <div class="seg">
     <button data-tab="todo" class="active">Da fare <span class="count" id="cTodo"></span></button>
-    <button data-tab="waiting">In attesa <span class="count" id="cWaiting"></span></button>
+    <button data-tab="cal" title="Calendar: riunioni, prep e scadenze del giorno">📅 Calendar <span class="count" id="cCal"></span></button>
     <button data-tab="notes">Appunti</button>
     <button data-tab="done">Fatti</button>
+    </div>
     <button data-tab="ask" class="askbtn" title="Gengar: chat con i tuoi to-do, Granola, second brain, allegati">Ask Gengar</button>
   </nav>
 
   <div id="banner" class="banner hidden"></div>
+
+  <div id="filterbar" class="filterbar">
+    <input id="fSearch" type="search" autocomplete="off" placeholder="🔍 Cerca titolo, persone, call…">
+    <select id="fProject" title="Filtra per progetto"></select>
+    <span id="fCount" class="fcount"></span>
+  </div>
 
   <section id="tab-todo" class="tab active">
     <form id="addForm" class="add">
@@ -35,22 +44,89 @@
     <div id="todoList" class="list"></div>
   </section>
 
-  <section id="tab-waiting" class="tab"><div id="waitingList" class="list"></div></section>
   <section id="tab-done" class="tab"><div id="doneList" class="list"></div></section>
 
-  <section id="tab-notes" class="tab notes">
-    <div class="folderbar">
-      <div class="suggest" id="suggest">📁 Scrivi qualcosa e ti suggerisco la cartella…</div>
-      <div class="pick">
-        <select id="folderSel"></select>
-        <input id="newFolder" class="hidden" placeholder="Nome nuova cartella" autocomplete="off">
-      </div>
+  <section id="tab-cal" class="tab cal">
+    <div class="calbar">
+      <button id="calPrev" class="icon" title="Giorno prima">‹</button>
+      <div id="calDay" class="calday"></div>
+      <button id="calNext" class="icon" title="Giorno dopo">›</button>
+      <button id="calToday" class="btn">Oggi</button>
+      <button id="calRefresh" class="icon" title="Aggiorna il calendario">↻</button>
+      <button id="calAdd" class="icon" title="Nuovo evento nel calendario Outlook">+</button>
     </div>
-    <input id="noteTitle" class="notetitle" placeholder="Titolo (lo propongo io)" autocomplete="off">
-    <textarea id="noteText" placeholder="Appunta qui… (Ctrl+Invio per salvare su Obsidian)"></textarea>
-    <div class="notefoot">
-      <span id="noteStatus" class="sub"></span>
-      <button id="noteSave" class="btn primary">Salva su Obsidian</button>
+    <div id="calStrip" class="calstrip"></div>
+    <form id="calNew" class="calnew" hidden autocomplete="off">
+      <input id="cnTitle" placeholder="Titolo dell'evento" required>
+      <div class="cnrow">
+        <input id="cnDate" type="date" required>
+        <input id="cnStart" type="time" required>
+        <span>–</span>
+        <input id="cnEnd" type="time" required>
+        <label title="Tutto il giorno"><input id="cnAllDay" type="checkbox"> giorno</label>
+      </div>
+      <input id="cnLoc" placeholder="Luogo (facoltativo)">
+      <textarea id="cnBody" rows="2" placeholder="Note (facoltative)"></textarea>
+      <div class="cnfoot">
+        <span id="cnMsg" class="sub">Va nel tuo calendario Outlook. Nessun invito viene inviato.</span>
+        <button type="button" id="cnCancel" class="btn">Annulla</button>
+        <button type="submit" id="cnSave" class="btn primary">Aggiungi</button>
+      </div>
+    </form>
+    <div id="calList" class="list"></div>
+  </section>
+
+  <section id="tab-notes" class="tab notes">
+    <aside id="noteSide" class="noteside">
+      <div class="sidehead">
+        <span>Progetti</span>
+        <span class="sidebtns">
+          <button id="sideNewFolder" class="icon" title="Nuovo progetto">📁＋</button>
+          <button id="sideClose" class="icon sideclose" title="Chiudi il menu (Esc)">«</button>
+        </span>
+      </div>
+      <div id="noteTree" class="notetree"></div>
+    </aside>
+    <div class="noteedit">
+      <div class="folderbar">
+        <div class="pick">
+          <button id="sideToggle" class="icon sidetoggle" title="Progetti e cartelle">☰</button>
+          <select id="folderSel"></select>
+          <input id="newFolder" class="hidden" placeholder="Nome nuova cartella" autocomplete="off">
+          <button id="noteNew" class="btn" title="Nuova pagina (Ctrl+N)">＋ Nuova</button>
+        </div>
+        <div class="suggest" id="suggest">📁 Scrivi qualcosa e ti suggerisco la cartella…</div>
+      </div>
+      <div id="noteRO" class="notero hidden">🔒 Non creata da GengaNote: qui è in sola lettura. <button id="noteReveal" class="linkbtn">Apri in Obsidian</button></div>
+      <input id="noteTitle" class="notetitle" placeholder="Titolo (lo propongo io)" autocomplete="off">
+      <div class="notebar">
+        <div id="fmtBar" class="fmtbar">
+          <button type="button" data-f="h1" title="Titolo (Ctrl+1)">H1</button>
+          <button type="button" data-f="h2" title="Sottotitolo (Ctrl+2)">H2</button>
+          <button type="button" data-f="h3" title="Sezione (Ctrl+3)">H3</button>
+          <span class="fsep"></span>
+          <button type="button" data-f="bold" title="Grassetto (Ctrl+B)"><b>B</b></button>
+          <button type="button" data-f="italic" title="Corsivo (Ctrl+I)"><i>I</i></button>
+          <button type="button" data-f="strike" title="Barrato (Ctrl+Shift+X)"><s>S</s></button>
+          <span class="fsep"></span>
+          <button type="button" data-f="ul" title="Elenco puntato (Ctrl+Shift+8)">•</button>
+          <button type="button" data-f="ol" title="Elenco numerato (Ctrl+Shift+7)">1.</button>
+          <button type="button" data-f="task" title="Checklist (Ctrl+Shift+9)">☐</button>
+          <button type="button" data-f="quote" title="Citazione (> )">❝</button>
+          <button type="button" data-f="link" title="Link (Ctrl+K)">Link</button>
+        </div>
+        <div id="noteMode" class="seg" role="group" aria-label="Modalità di visualizzazione">
+          <button type="button" data-m="write" title="Scrivi (Ctrl+E)">Scrivi</button>
+          <button type="button" data-m="read" title="Leggi (Ctrl+E)">Leggi</button>
+        </div>
+      </div>
+      <textarea id="noteText" class="hidden" tabindex="-1" aria-hidden="true"></textarea>
+      <div id="noteLive" class="hidden" contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Appunti" data-ph="Appunta qui… si salva da solo su Obsidian"></div>
+      <div id="noteView" class="noteview hidden"></div>
+      <div class="notefoot">
+        <span id="noteStatus" class="sub"></span>
+        <button id="noteObs" class="linkbtn hidden" title="Apri questa pagina in Obsidian">Apri in Obsidian ↗</button>
+      </div>
     </div>
   </section>
 
@@ -79,8 +155,8 @@
     </div>
     <div id="askFiles" class="askfiles"></div>
     <form id="askForm" class="chatform">
-      <label class="icon attach" title="Allega immagini, PDF, audio, video o testo">📎<input type="file" id="askFile" multiple hidden></label>
-      <textarea id="askInput" rows="2" placeholder="Chiedi a Gengar… (Invio per inviare)"></textarea>
+      <label class="icon attach" title="Allega screenshot, immagini, PDF, audio, video o testo (puoi anche incollare con Ctrl+V o trascinare qui)">📎<input type="file" id="askFile" multiple hidden></label>
+      <textarea id="askInput" rows="2" placeholder="Chiedi a Gengar… (Invio per inviare · Ctrl+V per uno screenshot)"></textarea>
       <button type="submit" class="icon primary" id="askSend" title="Invia (Invio)">➤</button>
     </form>
   </section>
@@ -88,5 +164,7 @@
 </div>
 <script src="panel.js"></script>
 <script src="ask-ui.js"></script>
+<script src="cal-ui.js"></script>
+<script src="act-ui.js"></script>
 </body>
 </html>

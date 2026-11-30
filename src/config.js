@@ -33,7 +33,11 @@ function loadConfig() {
     dataDir: path.join(ROOT, 'data'),
     vaultPath,
     granolaApiKey,
-    userName: user.userName || 'User', // your name, used in the Claude prompts
+    // link ICS pubblicato da Outlook web (segreto: resta in config.json, escluso da git)
+    calendarIcsUrl: user.calendarIcsUrl || null,
+    // calendari extra in sola lettura (es. quello del cliente): [{ "label": "Cliente", "url": "https://…/calendar.ics" }]
+    calendarFeeds: Array.isArray(user.calendarFeeds) ? user.calendarFeeds : [],
+    userName: user.userName || 'User',
     syncMinutes: user.syncMinutes ?? 15,
     firstSyncDaysBack: user.firstSyncDaysBack ?? 7,
     // Orchestratore + task difficili (chat, ragionamento sulle priorità)
@@ -46,6 +50,17 @@ function loadConfig() {
     vaultTodoFile: user.vaultTodoFile === undefined ? 'To-Do Assistente.md' : user.vaultTodoFile,
     notesFolder: user.notesFolder || 'Appunti', // cartella del vault dove salvare gli appunti
     askFolder: user.askFolder || 'Ask Gengar',  // cartella del vault dove salvare lo storico di Ask Gengar
+    // Diario del giorno (Haiku) e schede persona, scritti nel vault
+    diaryTime: user.diaryTime || '17:30',
+    diaryFolder: user.diaryFolder || 'Diario',
+    peopleFolder: user.peopleFolder || 'Persone',
+    projectsFolder: user.projectsFolder || 'Progetti',
+    // fonti extra per diario e schede persona
+    repoRoots: user.repoRoots || [path.join(ROOT, '..')],   // cartelle in cui cercare i repo git
+    gitAuthor: user.gitAuthor || '.',   // regex su "nome email" dell'autore (es. "mario|rossi"); '.' = tutti
+    emailEnabled: user.emailEnabled ?? true,   // Outlook classico via COM (sola lettura)
+    teamsEnabled: user.teamsEnabled ?? true,   // cache locale del nuovo Teams (sperimentale)
+    snapWindow: user.snapWindow ?? true,       // modalità 2: affianca la finestra sotto nei 2/3 a sinistra
     autoStart: user.autoStart ?? true,
     hotkey: user.hotkey || 'Alt+G',                 // apri/chiudi pannello (G come Gengar)
     hideHotkey: user.hideHotkey || 'Control+Alt+G', // nascondi/mostra Gengar nell'angolo

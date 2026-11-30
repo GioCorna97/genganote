@@ -49,7 +49,11 @@ A little ghost mascot floats on top of your Windows desktop, reads your [Granola
   - every exchange is logged to a daily note `<vault>/Ask Gengar/YYYY-MM-DD.md` (off-topic messages are tagged `#non-rilevante`).
 - **Read-only to-do mirror in Obsidian** – `<vault>/To-Do Assistente.md` is regenerated on every change.
 - **Mock / Official switch** – show a fully fictional dataset (companies, people, chats, notes) for screenshots and demos without touching your real data.
-- **Hide in the corner** – `Ctrl+Alt+G` tucks the ghost into the bottom-right corner, peeking over the taskbar.
+- **Notion-style notes with live formatting** – a folder tree of your vault notes and an editor that formats as you type: `- ` becomes a bullet, `# ` a title, `- [ ] ` a clickable checkbox, `**bold**` turns bold. There is a toolbar (H1/H2/H3, bold, italic, strikethrough, bullet/numbered/checklist, quote, link), Word-like shortcuts (`Ctrl+B/I`, `Ctrl+1/2/3`, `Ctrl+Shift+7/8/9`, `Ctrl+K`), a *Leggi* (read) view, and autosave. The files stay **plain Obsidian Markdown**: open and save without edits and the file is byte-identical.
+- **Calendar + meeting prep** – reads your Outlook calendar from a published ICS link (plus optional extra read-only calendars), links each meeting to its last Granola call, prepares a short brief 15 minutes before and shows a Windows notification. New events can be written to classic Outlook via COM.
+- **Call minutes and daily diary** – minutes of each Granola call (Haiku), and every day at 17:30 a diary plus person/project cards written into the vault, built from calendar, calls, to-dos, git commits, Outlook mail and the local Teams cache (all read locally, all optional).
+- **▶ Avvia bot – the ghost works on your PC** – on any to-do, the bot reads the task and **proposes the exact steps** (emails, files it will touch). It only starts if you accept. Then a small mascot rides next to your cursor and narrates while it really uses mouse, keyboard, apps and files, with Outlook/Excel/PowerPoint driven through COM when possible. **Emails are always left as open drafts: you press Send.** A pill at the top has ⏸ Pause and ■ STOP, and `Ctrl+Alt+Q` stops everything. Files are backed up before every change (`data/bot/backups`) and every action is logged (`data/bot/actions.log`). It runs on the Claude Code CLI with a local MCP server (`src/bot/pc-mcp.js`). Opus plans; Haiku executes, or Opus when it has to look at the screen.
+- **Hide in the corner or vanish** – `Ctrl+Alt+G` tucks the ghost into the bottom-right corner, peeking over the taskbar. `Ctrl+Alt+G` and then `G` again makes it **disappear completely** (useful before sharing your screen), and `Alt+G` brings it back.
 - **Starts with Windows** (toggle from the right-click menu).
 
 ## 🧠 How it works
@@ -104,6 +108,8 @@ npm start
 
 - **Click** the ghost → open/close the panel. **`Alt+G`** does the same from anywhere.
 - **`Ctrl+Alt+G`** → hide the ghost in the bottom-right corner; click it (or press either hotkey) to bring it back.
+- **`Ctrl+Alt+G`, then `G`** (Alt+G or Ctrl+Alt+G again within a second) → the ghost disappears completely; `Alt+G` brings it back. Running `npm start` again also brings it back.
+- **`Ctrl+Alt+Q`** → stops the bot while it is working on your PC.
 - **Drag** the ghost to move it. **Right-click** → sync now, hide, Mock mode, open data folder, open the to-do file in the vault, start with Windows, reset position, quit.
 - `Esc` closes the panel; `Ctrl+Enter` saves a note; `Enter` sends a chat message (`Shift+Enter` for a new line).
 
@@ -128,6 +134,13 @@ All settings are optional. Create `config.json` in the project root (it is git-i
 | `autoStart` | `true` | Register "start with Windows" on first launch. Afterwards the right-click menu toggle wins. |
 | `hotkey` | `"Alt+G"` | Global shortcut to open/close the panel (falls back to `Alt+G`, then `Ctrl+Alt+B` if taken). |
 | `hideHotkey` | `"Control+Alt+G"` | Global shortcut to hide/show the ghost in the corner (falls back to `Ctrl+Alt+H`). |
+| `calendarIcsUrl` | `null` | Published ICS link of your Outlook calendar (Outlook web → Settings → Calendar → Shared calendars → Publish). **It is a secret**: keep it only in `config.json`. |
+| `calendarFeeds` | `[]` | Extra read-only calendars: `[{ "label": "Client", "url": "https://…/calendar.ics" }]`. |
+| `diaryTime` | `"17:30"` | When the daily diary is written. |
+| `repoRoots` | parent folder | Folders scanned for git repos (for the diary). |
+| `gitAuthor` | `"."` | Regex matched against "name email" of commit authors to keep only yours (e.g. `"mario\|rossi"`). |
+| `emailEnabled` / `teamsEnabled` | `true` | Read Outlook mail (classic Outlook, COM) / the local new-Teams cache for the diary. |
+| `botDirs` | `[]` | Extra folders the bot may read while planning (Documents and Desktop are always included). |
 
 Whisper transcription uses the `Xenova/whisper-small` model with Italian as the default language (`src/transcribe.js`).
 
@@ -141,6 +154,8 @@ Flip the **Mock / Official** switch in the panel header (or right-click → *Mod
 - **Sent to Granola**: only authenticated, read-only requests to the Granola public API (list notes, get a note, list folders) with your API key.
 - **Sent to Claude** (through the Claude Code CLI, i.e. to Anthropic under your Claude account): meeting summaries and your private Granola notes, your current to-do list, text you add or ask about, note text for folder suggestions, chat history (last 10 messages), attachments that Claude reads (images, PDFs, text), Whisper transcripts, and any file contents the agent reads while searching `data/notes/` and your vault.
 - **Whisper runs locally**: audio/video is converted with a bundled `ffmpeg` and transcribed on your machine with `@huggingface/transformers`. The model (several hundred MB) is downloaded once from Hugging Face into `data/models/`; the audio itself never leaves your PC.
+- **Calendar, Outlook mail, Teams cache and git** are read locally. Only the summaries needed for prep, minutes and the diary are sent to Claude.
+- **The bot (▶ Avvia bot)** takes screenshots of your screen and reads the files it works on, and both are sent to Claude while it runs. It starts only after you accept the plan, you can stop it at any time, and it never sends emails.
 - `config.json` and `data/` are git-ignored – keep it that way.
 
 ## 🛠️ Troubleshooting
@@ -170,8 +185,15 @@ genganote/
 │  ├─ transcribe.js        # local Whisper transcription (ffmpeg + @huggingface/transformers)
 │  ├─ mock.js              # fictional dataset for Mock mode
 │  ├─ cli-sync.js          # `npm run sync`
+│  ├─ calendar.js          # Outlook calendar (ICS) + meeting prep + event creation via COM
+│  ├─ minutes.js           # call minutes (Haiku)
+│  ├─ diary.js             # daily diary + person/project cards
+│  ├─ notes-vault.js       # Notion-like notes tree inside the vault
+│  ├─ actions.js           # "Avvia bot": plan (Opus) → approval → execution via Claude CLI
+│  ├─ bot/                 # pc-mcp.js (MCP server: screen, mouse, keyboard, Office COM), overlay.js (visible bot + STOP)
+│  ├─ sources/             # git, Outlook mail, Teams cache, window snapping
 │  ├─ preload.js           # safe IPC bridge for the renderer
-│  └─ renderer/            # bubble.html, panel.html/.css/.js, ask-ui.js, assets/
+│  └─ renderer/            # bubble.html, panel.html/.css/.js, ask-ui.js, cal-ui.js, act-ui.js, bot.html/.js, assets/
 ├─ config.example.json
 └─ data/                   # created at runtime, git-ignored
 ```
@@ -187,7 +209,7 @@ Issues and pull requests are welcome!
 
 ## 🇮🇹 In breve
 
-GengaNote è una bolla sempre in primo piano che trasforma le note delle call Granola in una to-do list ordinata per urgenza (tramite Claude Code CLI), con chat *Ask Gengar*, appunti salvati su Obsidian e trascrizione locale di audio e video con Whisper. Installazione: `npm install`, poi `npm start`.
+GengaNote è una bolla sempre in primo piano che trasforma le note delle call Granola in una to-do list ordinata per urgenza (tramite Claude Code CLI), con chat *Ask Gengar*, appunti stile Notion salvati su Obsidian, calendario con prep delle riunioni, diario del giorno, trascrizione locale di audio e video con Whisper, e un bot (▶ Avvia bot) che porta avanti i task direttamente sul PC sotto i tuoi occhi (le email restano bozze: le invii tu). Installazione: `npm install`, poi `npm start`.
 
 ## 📄 License
 

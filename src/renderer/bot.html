@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>GengaNote bot</title>
+<style>
+  :root {
+    --c1: #8BF5DA; --c2: #2FBF9A;      /* corpo menta */
+    --v1: #B39CFF; --v2: #6D3FE0;      /* fascia viola */
+    --tip: #FFD36B; --flame: #FF9B6B;  /* punta antenna e fiamme */
+    --badge: #34D399;
+  }
+  body.paused {
+    --c1: #D5DAE3; --c2: #7B8494; --v1: #9AA2B3; --v2: #565E6E; --tip: #9AA3B2; --flame: #9AA3B2;
+  }
+  body.error {
+    --c1: #FFC2C2; --c2: #E11D48; --v1: #FB7185; --v2: #9F1239; --tip: #FF6B6B; --flame: #FF6B6B; --badge: #F43F5E;
+  }
+  html, body { margin: 0; height: 100%; background: transparent !important; overflow: hidden; user-select: none;
+               font-family: "Segoe UI", system-ui, sans-serif; }
+  body { -webkit-font-smoothing: antialiased; }
+  [hidden] { display: none !important; }
+
+  /* ---------- modalità bot (finestra che segue il cursore, 320x120) ---------- */
+  .stage { position: absolute; inset: 0; }
+  body.mode-pill .stage { display: none; }
+  .botbox { position: absolute; left: 0; top: 4px; width: 44px; height: 44px; pointer-events: none; }
+  body.flip-x .botbox { left: 276px; }
+  body.bubble-up .botbox { top: 76px; }
+
+  .bubble { position: absolute; left: 0; top: 52px; width: 260px; box-sizing: border-box;
+            padding: 7px 11px 8px; border-radius: 14px; color: #F4F1FF; font-size: 13px; line-height: 1.35;
+            background: linear-gradient(160deg, rgba(34, 24, 64, .94), rgba(18, 14, 38, .94));
+            border: 1px solid rgba(139, 245, 218, .35); box-shadow: 0 8px 22px rgba(8, 4, 24, .45);
+            transition: opacity .2s ease; }
+  body.bubble-up .bubble { top: auto; bottom: 48px; }
+  body.flip-x .bubble { left: auto; right: 0; }
+  body.error .bubble { border-color: rgba(251, 113, 133, .7); }
+  body.done .bubble { border-color: rgba(52, 211, 153, .7); }
+  .bubble.empty { opacity: 0; }
+  .bubble.swap { opacity: 0; }
+  .txt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+         word-break: break-word; }
+
+  /* ---------- mascotte (SVG inline) ---------- */
+  .art { width: 44px; height: 44px; display: block; overflow: visible; }
+  .bob { animation: bob 2.6s ease-in-out infinite; transform-box: view-box; transform-origin: 22px 22px; }
+  @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.8px); } }
+  body.paused .bob, body.done .bob { animation: none; }
+
+  .body { stroke: rgba(255, 255, 255, .35); stroke-width: .6; }
+  .screen { fill: #1D1538; }
+  .sclera { fill: #E9FFF8; }
+  .pupil { fill: #4C1D95; }
+  .glint { fill: #FFFFFF; }
+  .ant { stroke: #C9B8FF; stroke-width: 1.4; stroke-linecap: round; }
+  .tip { fill: var(--tip); }
+  .tipglow { opacity: .55; }
+  body.working .tip, body.working .tipglow { animation: blink 1s ease-in-out infinite; }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
+  .pbars { fill: #E5E7EB; opacity: 0; }
+  body.paused .eye { opacity: 0; }
+  body.paused .pbars { opacity: 1; }
+  .thr { fill: #5B3FA8; }
+  .flame { opacity: .9; transform-box: fill-box; transform-origin: 50% 0; animation: flick .22s ease-in-out infinite alternate; }
+  @keyframes flick { from { transform: scaleY(.7); } to { transform: scaleY(1.25); } }
+  body.paused .flame, body.done .flame { opacity: 0; }
+  .badge { opacity: 0; }
+  .badge circle { fill: var(--badge); stroke: #0F0A22; stroke-width: 1; }
+  .mark { stroke: #fff; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .bang { fill: #fff; font: 700 7px "Segoe UI", sans-serif; text-anchor: middle; }
+  .badge .mark, .badge .bang { display: none; }
+  body.done .badge, body.error .badge { opacity: 1; }
+  body.done .badge .mark, body.error .badge .bang { display: block; }
+  body.error .art { animation: shake .35s ease-in-out 2; }
+  @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+
+  .art.squish { animation: squish .26s ease-out; }
+  @keyframes squish {
+    0% { transform: scale(1, 1); }
+    30% { transform: scale(1.14, .84); }
+    65% { transform: scale(.96, 1.05); }
+    100% { transform: scale(1, 1); }
+  }
+
+  /* ---------- modalità pill (barra in alto, 360x52, con pulsanti) ---------- */
+  .pill { position: absolute; inset: 0; box-sizing: border-box; height: 52px; padding: 0 8px 0 7px;
+          display: none; align-items: center; gap: 8px; border-radius: 26px;
+          background: linear-gradient(160deg, rgba(34, 24, 64, .96), rgba(16, 12, 34, .96));
+          border: 1px solid rgba(139, 245, 218, .28); box-shadow: 0 10px 26px rgba(8, 4, 24, .5);
+          color: #F4F1FF; }
+  body.mode-pill .pill { display: flex; }
+  body.paused.mode-pill .pill { border-color: rgba(213, 218, 227, .45); }
+  body.done.mode-pill .pill { border-color: rgba(52, 211, 153, .7); }
+  body.error.mode-pill .pill { border-color: rgba(251, 113, 133, .8); }
+  .pillart { width: 34px; height: 34px; flex: none; margin: 0 -2px; }
+  .pillart .art { width: 34px; height: 34px; }
+  .mid { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .tag { flex: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 9px;
+         background: rgba(255, 255, 255, .14); white-space: nowrap; }
+  body.paused .tag { background: rgba(213, 218, 227, .25); }
+  body.done .tag { background: rgba(52, 211, 153, .3); color: #C7F9E4; }
+  body.error .tag { background: rgba(244, 63, 94, .35); color: #FFE4E9; }
+  .narr { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timer { flex: none; font: 600 12px Consolas, "Cascadia Mono", monospace; opacity: .7; font-variant-numeric: tabular-nums; }
+  .btn { flex: none; height: 32px; padding: 0 11px; border: 0; border-radius: 16px; color: #fff;
+         font: 600 12px "Segoe UI", sans-serif; cursor: pointer; white-space: nowrap; }
+  .btn:focus { outline: none; }
+  .btn:active { transform: translateY(1px); }
+  .pausebtn { background: rgba(255, 255, 255, .14); }
+  .pausebtn:hover { background: rgba(255, 255, 255, .24); }
+  .stopbtn { background: linear-gradient(180deg, #FF4D5E, #D91E36); box-shadow: 0 2px 8px rgba(217, 30, 54, .45); }
+  .stopbtn:hover { filter: brightness(1.08); }
+  /* bot = immagine dell'utente: galleggia, si scurisce in pausa, si illumina al lavoro */
+  img.ghost { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none;
+              filter: drop-shadow(0 3px 6px rgba(20, 5, 50, .45)); animation: ghostBob 2.4s ease-in-out infinite; }
+  @keyframes ghostBob { 0%, 100% { translate: 0 0; rotate: -3deg; } 50% { translate: 0 -3px; rotate: 3deg; } }
+  body.working img.ghost { filter: drop-shadow(0 0 6px rgba(167, 120, 255, .85)) drop-shadow(0 3px 6px rgba(20, 5, 50, .45)); }
+  body.paused img.ghost { filter: grayscale(.85) opacity(.7); animation-play-state: paused; }
+</style>
+</head>
+<body>
+<div id="stage" class="stage">
+  <div id="botBox" class="botbox"><div id="stageArt"></div></div>
+  <div id="bubble" class="bubble empty"><div id="bubbleTxt" class="txt"></div></div>
+</div>
+<div id="pill" class="pill">
+  <div id="pillArt" class="pillart"></div>
+  <div class="mid">
+    <span id="tag" class="tag" hidden></span>
+    <span id="narr" class="narr"></span>
+  </div>
+  <span id="timer" class="timer">00:00</span>
+  <button id="pause" class="btn pausebtn" type="button">⏸ Pausa</button>
+  <button id="stop" class="btn stopbtn" type="button">■ STOP</button>
+</div>
+<script src="bot.js"></script>
+</body>
+</html>
