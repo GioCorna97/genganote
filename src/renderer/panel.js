@@ -252,10 +252,14 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.dataset?.field && e.target.tagName === 'INPUT') e.target.blur();
 });
-document.addEventListener('focusout', e => { if (e.target.closest?.('.details')) setTimeout(() => S && renderLists(), 0); });
+document.addEventListener('focusout', e => {
+  if (!e.target.closest?.('.details')) return;
+  setTimeout(() => {
+    if (S && !drag && !document.activeElement?.closest('.details')) renderLists();
+  }, 0);
+});
 
 api.on('state', render);
-api.on('panel-shown', () => setTab(tab));
 api.invoke('state:get').then(render);
 setInterval(() => S && renderHeader(), 30000);
 
@@ -330,7 +334,7 @@ function scheduleSave(ms = AUTOSAVE_MS) { clearTimeout(saveTimer); saveTimer = s
 
 // autosalvataggio: crea la pagina la prima volta, poi riscrive sempre lo stesso file
 async function saveNow() {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimer); saveTimer = null;
   if (!cur.editable) return;
   const text = $('#noteText').value;
   if (!text.trim()) { pending = false; return; }
@@ -346,7 +350,7 @@ async function saveNow() {
   saving = false;
   if (seqMode !== modeSeq) return; // nel frattempo cambiato Mock/Official
   if (r.conflict) { loadNote(r.note); setStatus('↻ Modificata in Obsidian: ho caricato la versione del vault', 'warn'); refreshTree(); return; }
-  if (!r.ok) { setStatus('⚠️ ' + r.error, 'warn'); return; }
+  if (!r.ok) { pending = true; setStatus('⚠️ ' + r.error, 'warn'); return; }
   cur.path = r.path; cur.mtime = r.mtime; picked = true;
   setStatus('✓ Salvato su Obsidian · ' + hhmm(), 'ok');
   $('#noteObs').classList.remove('hidden');
@@ -363,7 +367,7 @@ async function saveNow() {
 async function flushNote() { if (pending || saveTimer) await saveNow(); }
 
 function loadNote(n) {
-  clearTimeout(saveTimer); clearTimeout(sugTimer); clearTimeout(draftTimer); pending = false; sugSeq++;
+  clearTimeout(saveTimer); saveTimer = null; clearTimeout(sugTimer); clearTimeout(draftTimer); pending = false; sugSeq++;
   resetHist(); // annulla non passa da una pagina all'altra
   cur = { path: n.path, mtime: n.mtime, editable: n.editable };
   $('#noteTitle').value = n.title || ''; $('#noteTitle').dataset.touched = '1';
@@ -1046,7 +1050,7 @@ function inlineNote(s) {
 let modeSeq = 0;
 function onModeChange() {
   modeSeq++; resetHist();
-  clearTimeout(draftTimer); clearTimeout(sugTimer); clearTimeout(saveTimer);
+  clearTimeout(draftTimer); clearTimeout(sugTimer); clearTimeout(saveTimer); saveTimer = null;
   sug = null; sugSeq++; sugText = ''; picked = false; notesInit = false; pending = false;
   cur = { path: null, mtime: null, editable: true }; treeData = null; folderPaths = null; openFolders.clear();
   $('#noteText').value = ''; $('#noteTitle').value = ''; $('#noteTitle').dataset.touched = '';
@@ -1080,20 +1084,22 @@ function setOrigin(o) {
 }
 api.on('panel-shown', o => {
   setOrigin(o);
-  appEl.classList.remove('closing');
-  void appEl.offsetWidth;
-  requestAnimationFrame(() => {
-    appEl.classList.add('open');
-    document.querySelectorAll('.tab.active .list > *').forEach((el, i) => {
-      if (i < 14) { el.style.animationDelay = (140 + i * 38) + 'ms'; el.classList.add('rise'); }
-    });
-    setTimeout(() => document.querySelectorAll('.rise').forEach(el => { el.classList.remove('rise'); el.style.animationDelay = ''; }), 1200);
-  });
+  appEl.classList.add('open');
+  // La finestra nascosta conserva la scheda e i suoi campi. Non ricostruire le liste.
+  if (tab === 'notes') {
+    if (!notesInit) initNotes();
+    else if (document.body.dataset.size !== '1' || $('#tab-notes').classList.contains('side-open')) refreshTree();
+    if (cur.editable) focusNote();
+  } else if (tab === 'ask') $('#askInput').focus({ preventScroll: true });
+  else if (tab === 'todo' && !document.activeElement?.closest('.details')) $('#addInput').focus({ preventScroll: true });
 });
-api.on('panel-closing', o => {
+api.on('panel-closing', async o => {
   setOrigin(o);
   appEl.classList.remove('open');
-  appEl.classList.add('closing');
+  // Anche con animazioni ridotte o invertite prima del primo frame si arriva alla conferma.
+  const transitions = appEl.getAnimations().map(anim => anim.finished);
+  await Promise.allSettled(transitions);
+  if (!appEl.classList.contains('open')) api.send('panel:closed', o.seq);
 });
 
 // ---------- 9 quadratini: tieni premuto e trascina su/giù ----------

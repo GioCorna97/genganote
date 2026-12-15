@@ -70,6 +70,7 @@ const PANEL = { w: 430, h: 660 };
 let bubble = null, panel = null, syncTimer = null;
 let panelSize = 1; // 1 = compatto vicino a Gengar · 2 = 1/3 dello schermo · 3 = tutto lo schermo
 let panelOpen = false, closeTimer = null, activeHotkey = null, activeHideHotkey = null;
+let panelReady = false, panelSequence = 0, pendingMeeting = null;
 // visibilità di Gengar: 'float' = in giro sullo schermo · 'peek' = sbircia dall'angolo sopra la taskbar ·
 // 'gone' = sparito del tutto (l'app resta attiva e le scorciatoie funzionano, ma a schermo non c'è niente)
 let vis = 'float', modeTimer = null, entryAnim = null;
@@ -281,8 +282,17 @@ function createPanel() {
     webPreferences: webPrefs(),
   });
   panel.setAlwaysOnTop(true, 'floating');
+  panel.webContents.on('did-start-loading', () => { panelReady = false; });
+  panel.webContents.on('did-finish-load', () => {
+    panelReady = true;
+    if (panelOpen) showPanel();
+  });
+  panel.on('close', e => {
+    if (app.isQuitting) return;
+    e.preventDefault();
+    togglePanel(false); // anche Alt+F4 deve aggiornare bolla, appunti e finestra affiancata
+  });
   panel.loadFile(path.join(__dirname, 'renderer', 'panel.html'));
-  panel.on('close', e => { if (!app.isQuitting) { e.preventDefault(); panel.hide(); } });
 }
 
 // dimensioni del pannello (funzione pura, testabile):
@@ -305,9 +315,12 @@ function panelBoundsFor(size, b, wa) {
 function placePanel() {
   const b = bubble.getBounds();
   const wa = screen.getDisplayMatching(b).workArea;
-  panel.setResizable(true); // con resizable:false Windows può ignorare il cambio di dimensione
-  setBoundsExact(panel, panelBoundsFor(panelSize, b, wa));
-  panel.setResizable(false);
+  const target = panelBoundsFor(panelSize, b, wa), current = panel.getBounds();
+  // Evita di cambiare lo stile della finestra nativa a ogni riapertura nello stesso punto.
+  if (Object.keys(target).some(k => target[k] !== current[k])) {
+    panel.setResizable(true); // con resizable:false Windows può ignorare il cambio di dimensione
+    try { setBoundsExact(panel, target); } finally { panel.setResizable(false); }
+  }
   panel.webContents.send('panel-size', panelSize);
   syncSnap();
 }
@@ -332,23 +345,44 @@ function panelOrigin() {
   return { ox: Math.round(b.x + b.width / 2 - p.x - 6), oy: Math.round(b.y + b.height / 2 - p.y - 6) };
 }
 
+function showPanel() {
+  placePanel();
+  if (!panel.isVisible()) panel.show();
+  panel.focus();
+  panel.webContents.send('panel-shown', panelOrigin());
+  if (pendingMeeting !== null) {
+    panel.webContents.send('goto', { tab: 'cal', id: pendingMeeting });
+    pendingMeeting = null;
+  }
+}
+
+function finishPanelClose(seq) {
+  // La chiusura precedente può finire dopo una riapertura o una seconda chiusura.
+  if (panelOpen || seq !== panelSequence || closeTimer === null) return;
+  clearTimeout(closeTimer);
+  closeTimer = null;
+  if (!panel.isDestroyed()) panel.hide();
+}
+
 function togglePanel(force) {
   const show = force !== undefined ? force : !panelOpen;
-  if (show === panelOpen) { if (show) panel.focus(); return; }
+  if (show === panelOpen) { if (show && panelReady) panel.focus(); return; }
   panelOpen = show;
+  const seq = ++panelSequence;
   lastTransition = Date.now();
   clearTimeout(closeTimer);
-  bubble.webContents.send('panel-open', show); // la bolla cambia personaggio (sorridente <-> con la coperta)
+  closeTimer = null;
+  bubble?.webContents.send('panel-open', show);
   if (show) {
     panelSize = 1; // da compatto si apre sempre in modalità 1
-    placePanel();
-    panel.show();
-    panel.focus();
-    panel.webContents.send('panel-shown', panelOrigin());
+    if (panelReady) showPanel();
   } else {
-    panel.webContents.send('panel-closing', panelOrigin());
-    closeTimer = setTimeout(() => { if (!panelOpen) panel.hide(); }, 260); // lascia finire l'animazione di chiusura
+    pendingMeeting = null;
     snapper.restore();
+    if (!panelReady) { panel?.hide(); return; }
+    // Il renderer conferma la fine della transizione. Il timer copre un renderer bloccato.
+    closeTimer = setTimeout(() => finishPanelClose(seq), 400);
+    panel.webContents.send('panel-closing', { ...panelOrigin(), seq });
   }
 }
 
@@ -399,7 +433,8 @@ function notifyMeeting(ev, prep) {
 function openOnMeeting(id) {
   if (isHidden()) setVis('float');
   togglePanel(true);
-  panel.webContents.send('goto', { tab: 'cal', id });
+  if (panelReady) panel.webContents.send('goto', { tab: 'cal', id });
+  else pendingMeeting = id;
 }
 
 function broadcast() {
@@ -495,6 +530,9 @@ ipcMain.handle('bubble:panel-open', () => panelOpen); // dopo un ricaricamento l
 ipcMain.on('bubble:click', () => { if (isHidden()) setVis('float'); else togglePanel(); });
 ipcMain.on('bubble:menu', () => bubbleMenu().popup({ window: bubble }));
 ipcMain.on('panel:hide', () => togglePanel(false));
+ipcMain.on('panel:closed', (e, seq) => {
+  if (e.sender === panel.webContents) finishPanelClose(seq);
+});
 ipcMain.handle('panel:size', (_e, n) => (n === undefined ? panelSize : setPanelSize(n)));
 
 ipcMain.handle('state:get', () => ({ ...E().snapshot(), mode }));

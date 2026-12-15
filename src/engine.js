@@ -406,7 +406,11 @@ Rispondi SOLO con un oggetto JSON, nessun altro testo:
   notesTree() { return this.vault.tree(this.state.folders || []); }
 
   // bozza = pagina aperta nell'editor (path/mtime se già salvata nel vault): sopravvive a chiusura e riavvio
-  setDraft(d) { this.state.draft = { text: d.text || '', title: d.title || '', folder: d.folder || null, path: d.path || null, mtime: d.mtime || null }; this.save(); }
+  setDraft(d) {
+    this.state.draft = { text: d.text || '', title: d.title || '', folder: d.folder || null, path: d.path || null, mtime: d.mtime || null };
+    // L'editor ha già il testo. Evita di aggiornare liste, bolla e mirror dei to-do.
+    this._persist();
+  }
 
   // stima la cartella giusta per l'appunto (Haiku)
   async suggestFolder(text) {
