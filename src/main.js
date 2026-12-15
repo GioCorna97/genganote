@@ -5,6 +5,7 @@ const path = require('path');
 const { loadConfig } = require('./config');
 const { Engine } = require('./engine');
 const { AskGengar } = require('./ask');
+const { Capture } = require('./capture');
 const { Calendar } = require('./calendar');
 const { Minutes } = require('./minutes');
 const { Diary } = require('./diary');
@@ -58,6 +59,7 @@ const engine = envs.official.engine;   // il sync in background riguarda sempre 
 function setMode(m) {
   m = m === 'mock' ? 'mock' : 'official';
   if (m === 'mock' && (ensureMockData(mockCfg) || !envs.mock)) makeEnv('mock', mockCfg);
+  if (mode !== m) envs[mode].capture?.reset();
   mode = m;
   broadcast();
   if (m === 'mock' && !C().data.fetchedAt) C().refresh(); else broadcastCal();
@@ -543,6 +545,19 @@ ipcMain.handle('todo:toggle', (_e, id) => E().toggle(id));
 ipcMain.handle('todo:remove', (_e, id) => E().remove(id));
 ipcMain.handle('todo:reorder', (_e, ids) => E().setRanks(ids));
 ipcMain.handle('sync:now', () => E().sync());
+ipcMain.handle('capture:paste', () => {
+  const image = clipboard.readImage();
+  return image.isEmpty() ? null : image.toPNG();
+});
+for (const op of ['analyze', 'confirm', 'reset']) {
+  ipcMain.handle('capture:' + op, async (_e, input) => {
+    if (input?.mode !== mode) return { error: 'La modalità è cambiata. Riapri la schermata.' };
+    const env = envs[mode];
+    env.capture ??= new Capture(env);
+    try { return await env.capture[op](input); }
+    catch (err) { return { error: err.code ? 'Scrittura non riuscita. Controlla la cartella di destinazione.' : err.message }; }
+  });
+}
 ipcMain.handle('ask:get', () => A().snapshot());
 ipcMain.handle('ask:send', (_e, text, model, files) => A().ask(text, model, files));
 ipcMain.handle('ask:new', () => A().newChat());

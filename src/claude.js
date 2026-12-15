@@ -22,12 +22,13 @@ function killTree(child) {
  * tools: [] = nessun tool; es. ['Read','Grep','Glob'] per la chat sul vault.
  */
 function runClaude(prompt, {
-  model = 'sonnet', tools = [], addDirs = [], resume = null, persist = false,
+  model = 'sonnet', tools = [], addDirs = [], resume = null, persist = false, images = [],
   cwd, timeoutMs = 240000, cmd = 'claude', agentsFile = null,
 } = {}) {
-  const args = ['-p', '--output-format', 'json', '--model', model,
+  const args = ['-p', '--output-format', images.length ? 'stream-json' : 'json', '--model', model,
     '--strict-mcp-config', '--setting-sources', '',
     '--tools', tools.join(',')];
+  if (images.length) args.push('--input-format', 'stream-json', '--verbose');
   if (tools.length) args.push('--allowedTools', tools.join(','));
   for (const d of addDirs) args.push('--add-dir', d);
   if (agentsFile) args.push('--agents', agentsFile);
@@ -57,6 +58,15 @@ function runClaude(prompt, {
       if (j.is_error) return reject(new Error('Claude: ' + (j.result || j.subtype || 'errore')));
       resolve({ result: j.result || '', sessionId: j.session_id, cost: j.total_cost_usd });
     });
+    // Immagini in memoria su stdin. Nessun allegato nel vault o nella cronologia di Ask.
+    child.stdin.on('error', () => {}); // il processo può aver già chiuso lo stdin
+    if (images.length) {
+      const content = images.map(bytes => ({ type: 'image', source: {
+        type: 'base64', media_type: 'image/jpeg', data: Buffer.from(bytes).toString('base64'),
+      } }));
+      content.push({ type: 'text', text: prompt });
+      prompt = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
+    }
     child.stdin.end(prompt, 'utf8');
   });
 }

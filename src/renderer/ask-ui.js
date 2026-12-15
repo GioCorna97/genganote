@@ -85,6 +85,7 @@ function imgsHtml(imgs) {
 let pendingImgs = [];     // anteprime (blob:) del messaggio in attesa
 
 function renderAskFiles() {
+  $('#captureFromChat').hidden = !askFiles.some(isImg);
   for (const f of askFiles) if (isImg(f) && !f._url) f._url = URL.createObjectURL(f);
   $('#askFiles').innerHTML = askFiles.map((f, i) => f._url
     ? `<span class="thumb"><img src="${f._url}" alt="" title="${esc(f.name)}"><button type="button" data-i="${i}" title="Togli">✕</button></span>`

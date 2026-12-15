@@ -32,6 +32,10 @@ A little ghost mascot floats on top of your Windows desktop, reads your [Granola
 
 ## ✨ Features
 
+**Turn photos and screenshots into actions.** Drop up to four images onto the panel, paste with Ctrl+V, or use the camera button in Da fare. In Ask Gengar, attach images and select **Estrai azioni dalle immagini**. Add context and choose Sonnet, Haiku or Opus. **Analizza** sends the selected images and context to Claude, including in Mock mode. Redact private information first. This flow keeps the images out of chat history and the vault.
+
+Review and edit each proposal before confirming. You can create tasks, items awaiting a reply, Outlook appointments without invitations, Obsidian notes and entries in a diary, person or project page. Only selected actions are saved. Event times use your local time zone.
+
 - **Always-on-top mascot bubble** – a draggable ghost that stays above every window. Its badge shows how many to-dos are open and turns **red** when something is urgent (due today/tomorrow or overdue by at most 2 days).
 - **Automatic to-dos from your meetings** – every 15 minutes new or changed Granola notes are sent to Claude (Haiku by default), which extracts action items with title, context, next step, project, people, due date and priority. Existing to-dos are de-duplicated and updated (new due date, next step, or marked done) instead of duplicated.
 - **Waiting-for tracking** – things you are waiting on from other people land in *In attesa* with who you are waiting on.

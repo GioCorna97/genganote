@@ -1,0 +1,47 @@
+#captureOpen { flex: none; align-self: center; color: var(--accent); background: var(--accent-soft); }
+#addInput { min-width: 0; }
+#captureFromChat { margin: 6px 12px 0; color: var(--accent); background: var(--accent-soft); align-self: flex-start; }
+#capture { width: min(510px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 34px);
+  padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
+#capture[open] { display: flex; flex-direction: column; }
+#capture::backdrop { background: rgba(15,14,30,.28); }
+body:has(#capture[open]) header { -webkit-app-region: no-drag; }
+#capture [hidden], #captureFromChat[hidden] { display: none !important; }
+.cap-head, .cap-row { display: flex; gap: 8px; align-items: center; }
+.cap-head { justify-content: space-between; padding: 10px 12px 10px 16px; font-size: 16px; border-bottom: 1px solid var(--line); }
+.cap-scroll { overflow: auto; padding: 14px; overscroll-behavior: contain; }
+.cap-bottom { padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+#capture .btn { font-size: 13px; padding: 8px 12px; }
+#capGo { flex: 1; }
+#capDrop { background: var(--card); border: 1px dashed var(--accent); border-radius: 12px; text-align: center; padding: 14px 8px; }
+#capDrop .cap-row, #capImages { justify-content: center; }
+#capDrop p { margin: 0 0 10px; font-weight: 600; }
+#capDrop small { display: block; margin-top: 9px; color: var(--muted); }
+#capImages { display: flex; gap: 8px; flex-wrap: wrap; }
+#capImages > div { position: relative; margin-bottom: 10px; }
+#capImages img { display: block; width: 64px; height: 74px; object-fit: contain; background: var(--fill); border-radius: 6px; cursor: zoom-in; }
+#capImages > div:only-child img { width: 100%; max-height: 120px; height: auto; }
+#capImages > div.zoom img { width: 100%; height: auto; max-height: none; cursor: zoom-out; }
+#capImages button { position: absolute; top: -6px; right: -5px; background: var(--text); color: var(--bg);
+  border-radius: 50%; width: 20px; height: 20px; border: 0; padding: 0; font-size: 11px; }
+#capture label { display: block; font-size: 12px; font-weight: 600; margin-top: 10px; }
+#capture :is(input:not([type=checkbox]), textarea, select) { display: block; background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; margin-top: 4px; font: 400 13px/1.4 "Segoe UI",sans-serif; width: 100%; }
+#capture textarea { resize: vertical; min-height: 48px; }
+#capture :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#capture .cap-info, #capStatus, #capRead { font-size: 12px; line-height: 1.5; }
+.cap-info { margin: 12px 0 0; }
+#capStatus:not(:empty) { margin-bottom: 8px; }
+#capStatus, #capRead p, #capCards small { white-space: pre-wrap; overflow-wrap: anywhere; }
+#capRead summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+#capCards article { background: var(--card); border-radius: 12px; padding: 12px; margin-top: 10px; box-shadow: var(--cardshadow); }
+#capCards .cap-row select { width: auto; flex: 1; margin: 0; }
+#capCards input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+#capCards small { display: block; margin-top: 6px; font-size: 12px; }
+#capCards article.done { color: var(--text); border-left: 3px solid var(--ok); overflow-wrap: anywhere; }
+#capCards .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
+#capCards .fields label { grid-column: span 2; min-width: 0; }
+#capCards .fields label.half { grid-column: span 1; }
+#capCards article :is(input:not([type=checkbox]), textarea, select) { background: var(--bg); }
+#capture .cap-error { color: var(--fire); }
+#capture :disabled { cursor: default; opacity: .58; }
