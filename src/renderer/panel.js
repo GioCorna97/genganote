@@ -138,7 +138,10 @@ function renderLists() {
   const stale = open.filter(isStale);
   const week = open.filter(t => !isUrgent(t) && !isStale(t) && t.due && t.due <= addDays(S.today, 7));
   const rest = open.filter(t => !isUrgent(t) && !isStale(t) && !(t.due && t.due <= addDays(S.today, 7)));
-  const noMatch = '<div class="empty">Nessun to-do corrisponde ai filtri.<button type="button" class="btn primary" data-act="clear-filters">Mostra tutti</button></div>';
+  const noMatch = '<div class="empty">Nessun to-do corrisponde ai filtri.<div class="filter-actions">'
+    + '<button type="button" class="btn primary" data-act="clear-filters">Mostra tutti</button>'
+    + (tab === 'todo' && fq ? '<button type="button" class="btn" data-act="add-search">Crea to-do dalla ricerca</button>' : '')
+    + '</div></div>';
   const waiting = sortTodos(T.filter(t => t.status === 'waiting'));
   $('#todoList').innerHTML = open.length || waiting.length
     ? groupHTML('⚠️ Urgenti', urgent, 'fire') + groupHTML('📆 Questa settimana', week) + groupHTML('📌 Da fare', rest) + groupHTML('⌛ Scaduti — ancora da fare?', stale) + groupHTML('⏳ In attesa di altri', waiting)
@@ -151,6 +154,7 @@ function renderLists() {
 
   $('#cTodo').textContent = S.stats.open || '';
   $('#cTodo').classList.toggle('fire', S.stats.urgent > 0);
+  revealAddedTodo();
 }
 
 function renderHeader() {
@@ -202,6 +206,7 @@ function setTab(t) {
   tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
+  $('#quickAdd').classList.toggle('hidden', t !== 'todo');
   $('#filterbar').classList.toggle('hidden', !['todo', 'done'].includes(t));
   if (S) renderLists(); // aggiorna il contatore "x di y" per la scheda attiva
   if (t === 'ask') setTimeout(() => $('#askInput').focus(), 0);
@@ -214,12 +219,51 @@ $('#closeBtn').onclick = () => api.send('panel:hide');
 $('#syncBtn').onclick = () => api.invoke('sync:now');
 document.addEventListener('keydown', e => { if (e.key === 'Escape') api.send('panel:hide'); });
 
-$('#addForm').addEventListener('submit', async e => {
+// La notifica dello stato può arrivare prima o dopo la risposta a todo:add.
+let addedId = null;
+function revealAddedTodo() {
+  if (!addedId || tab !== 'todo') return;
+  const item = $('#todoList .item[data-id="' + CSS.escape(addedId) + '"]');
+  if (!item) return;
+  addedId = null;
+  item.scrollIntoView({ block: 'nearest' });
+  item.classList.add('just-added');
+  setTimeout(() => item.classList.remove('just-added'), 1800);
+}
+
+async function addTodoFrom(input) {
+  const submit = $('#addForm [type="submit"]');
+  const error = $('#addError');
+  const draft = input.value;
+  if (!draft.trim() || submit.disabled || !S) return;
+  const seq = modeSeq;
+  const search = $('#fSearch').value, project = fproj;
+  submit.disabled = true;
+  error.classList.add('hidden');
+  let saved;
+  try {
+    saved = await api.invoke('todo:add', draft.trim());
+    if (!saved?.id) throw new Error('Missing to-do');
+  } catch {
+    if (seq === modeSeq) {
+      error.textContent = 'Salvataggio non riuscito. Il testo è ancora nel campo. Riprova.';
+      error.classList.remove('hidden');
+    }
+    return;
+  } finally {
+    if (seq === modeSeq) submit.disabled = false;
+  }
+  if (seq !== modeSeq) return;
+  if (input === $('#addInput') && input.value === draft) input.value = '';
+  addedId = saved.id;
+  if (tab === 'todo' && $('#fSearch').value === search && fproj === project) clearFilters();
+  revealAddedTodo();
+  if (tab === 'todo' && (document.activeElement === document.body || document.activeElement === submit)) $('#addInput').focus();
+}
+
+$('#addForm').addEventListener('submit', e => {
   e.preventDefault();
-  const v = $('#addInput').value.trim();
-  if (!v) return;
-  $('#addInput').value = '';
-  await api.invoke('todo:add', v);
+  addTodoFrom($('#addInput'));
 });
 
 document.addEventListener('click', e => {
@@ -234,6 +278,7 @@ document.addEventListener('click', e => {
   else if (act === 'open') api.invoke('open:url', el.dataset.url);
   else if (act === 'proceed') { e.stopPropagation(); window.actStart && window.actStart(id); }
   else if (act === 'clear-filters') clearFilters();
+  else if (act === 'add-search') addTodoFrom($('#fSearch'));
   else if (act === 'proj') { e.stopPropagation(); setFilter(undefined, fproj === el.dataset.proj ? '' : el.dataset.proj); }
 });
 
@@ -1077,6 +1122,9 @@ function onModeChange() {
   $('#suggest').className = 'suggest';
   $('#suggest').textContent = '📁 Scrivi qualcosa e ti suggerisco la cartella…';
   closeSideOverlay(); renderTree();
+  addedId = null;
+  $('#addForm [type="submit"]').disabled = false;
+  $('#addError').classList.add('hidden');
   $('#addInput').value = '';
   clearTimeout(fTimer);
   fq = ''; fproj = ''; $('#fSearch').value = ''; // Mock ha altri progetti
@@ -1101,6 +1149,8 @@ function setOrigin(o) {
   appEl.style.setProperty('--oy', o.oy + 'px');
 }
 api.on('panel-shown', o => {
+  // Una ricerca senza risultati non deve lasciare una lista vuota alla riapertura.
+  if (filtering() && $('.tab.active .filter-actions') && $('#addError').classList.contains('hidden')) clearFilters();
   setOrigin(o);
   appEl.classList.add('open');
   // La finestra nascosta conserva la scheda e i suoi campi. Non ricostruire le liste.

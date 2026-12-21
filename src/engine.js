@@ -159,7 +159,14 @@ class Engine extends EventEmitter {
     if (!text) return null;
     const t = this._newTodo({ title: text }, { type: 'manual' });
     this.state.todos.unshift(t);
-    this.save();
+    try {
+      this.save();
+    } catch (err) {
+      // Un secondo tentativo non deve duplicare la voce rimasta in memoria.
+      const index = this.state.todos.indexOf(t);
+      if (index >= 0) this.state.todos.splice(index, 1);
+      throw err;
+    }
     this._enrich(t.id, text); // async, non blocca la UI
     return t;
   }

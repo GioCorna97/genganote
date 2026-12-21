@@ -31,20 +31,27 @@
 
   <div id="banner" class="banner hidden"></div>
 
-  <div id="filterbar" class="filterbar">
-    <input id="fSearch" type="search" autocomplete="off" placeholder="🔍 Cerca titolo, persone, call…">
-    <select id="fProject" title="Filtra per progetto"></select>
-    <button type="button" id="fCount" class="fcount" data-act="clear-filters" title="Azzera filtri" aria-label="Azzera filtri"></button>
-  </div>
-
-  <section id="tab-todo" class="tab active">
+  <div id="quickAdd">
     <form id="addForm" class="add">
-      <input id="addInput" autocomplete="off" placeholder="Aggiungi al volo… (Win+H per dettare)">
+      <input id="addInput" autocomplete="off" aria-label="Nuovo to-do" placeholder="Nuovo to-do… premi Invio" title="Invio per aggiungere · Win+H per dettare">
       <button type="button" class="icon" id="captureOpen" title="Estrai azioni da foto o screenshot (Ctrl+V)" aria-label="Estrai azioni da immagini">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6h4l2-3h6l2 3h4q1 0 1 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 1-2Z"/><circle cx="12" cy="12.5" r="4"/></svg>
       </button>
       <button type="submit" class="icon primary" title="Aggiungi">＋</button>
     </form>
+    <div id="addError" class="banner err hidden" role="alert"></div>
+  </div>
+
+  <div id="filterbar" class="filterbar">
+    <label class="filter-query">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4 4"/></svg>
+      <input id="fSearch" type="search" autocomplete="off" aria-label="Filtra i to-do" placeholder="Filtra i to-do…">
+    </label>
+    <select id="fProject" title="Filtra per progetto"></select>
+    <button type="button" id="fCount" class="fcount" data-act="clear-filters" title="Azzera filtri" aria-label="Azzera filtri"></button>
+  </div>
+
+  <section id="tab-todo" class="tab active">
     <div id="todoList" class="list"></div>
   </section>
 
