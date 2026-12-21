@@ -74,9 +74,12 @@ function fillProjects() {
   sel.value = fproj;
   sel.classList.toggle('on', !!fproj);
 }
-function setFilter(q, p) {
-  if (q !== undefined) { fq = q; $('#fSearch').value = q; }
-  if (p !== undefined) fproj = p;
+function setFilter(q = fq, p = fproj) {
+  // Normalizza solo il filtro. Riscrivere il campo durante la digitazione elimina spazi e sposta il cursore.
+  const query = q.trim();
+  if (query === fq && p === fproj) return;
+  fq = query;
+  fproj = p;
   renderLists();
 }
 
@@ -135,7 +138,7 @@ function renderLists() {
   const stale = open.filter(isStale);
   const week = open.filter(t => !isUrgent(t) && !isStale(t) && t.due && t.due <= addDays(S.today, 7));
   const rest = open.filter(t => !isUrgent(t) && !isStale(t) && !(t.due && t.due <= addDays(S.today, 7)));
-  const noMatch = '<div class="empty">Nessun to-do corrisponde al filtro.</div>';
+  const noMatch = '<div class="empty">Nessun to-do corrisponde ai filtri.<button type="button" class="btn primary" data-act="clear-filters">Mostra tutti</button></div>';
   const waiting = sortTodos(T.filter(t => t.status === 'waiting'));
   $('#todoList').innerHTML = open.length || waiting.length
     ? groupHTML('⚠️ Urgenti', urgent, 'fire') + groupHTML('📆 Questa settimana', week) + groupHTML('📌 Da fare', rest) + groupHTML('⌛ Scaduti — ancora da fare?', stale) + groupHTML('⏳ In attesa di altri', waiting)
@@ -230,13 +233,27 @@ document.addEventListener('click', e => {
   else if (act === 'remove') { if (confirm('Eliminare questo to-do?')) api.invoke('todo:remove', id); }
   else if (act === 'open') api.invoke('open:url', el.dataset.url);
   else if (act === 'proceed') { e.stopPropagation(); window.actStart && window.actStart(id); }
+  else if (act === 'clear-filters') clearFilters();
   else if (act === 'proj') { e.stopPropagation(); setFilter(undefined, fproj === el.dataset.proj ? '' : el.dataset.proj); }
 });
 
 let fTimer = null;
-$('#fSearch').addEventListener('input', e => { clearTimeout(fTimer); fTimer = setTimeout(() => setFilter(e.target.value.trim()), 120); });
+function clearFilters() {
+  clearTimeout(fTimer);
+  $('#fSearch').value = '';
+  setFilter('', '');
+}
+$('#fSearch').addEventListener('input', e => {
+  clearTimeout(fTimer);
+  fTimer = setTimeout(() => setFilter(e.target.value), 120);
+});
 $('#fSearch').addEventListener('keydown', e => {
-  if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); setFilter(''); } // Esc: prima svuota la ricerca, poi chiude
+  if (e.key !== 'Escape') return;
+  if (e.isComposing) { e.stopPropagation(); return; }
+  if (!e.target.value && !filtering()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  clearFilters();
 });
 $('#fProject').addEventListener('change', e => setFilter(undefined, e.target.value));
 document.addEventListener('keydown', e => {
@@ -1061,6 +1078,7 @@ function onModeChange() {
   $('#suggest').textContent = '📁 Scrivi qualcosa e ti suggerisco la cartella…';
   closeSideOverlay(); renderTree();
   $('#addInput').value = '';
+  clearTimeout(fTimer);
   fq = ''; fproj = ''; $('#fSearch').value = ''; // Mock ha altri progetti
   expanded.clear();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
