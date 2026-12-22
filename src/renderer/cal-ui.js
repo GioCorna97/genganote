@@ -150,15 +150,15 @@ function diaryHTML(day) {
 }
 
 function renderCal() {
-  if (!CAL || !S) return;
-  if (!calDay) calDay = calToday();
+  if (!CAL) return;
   const today = calToday();
-  $('#calDay').textContent = (calDay === today ? 'Oggi · ' : calDay === shiftDay(today, 1) ? 'Domani · ' : '') + dayLabel(calDay);
-  $('#calRefresh').classList.toggle('spin', !!CAL.loading);
   const left = eventsOn(today).filter(e => isMeeting(e) && Date.parse(e.end) > Date.now()).length;
   $('#cCal').textContent = left || '';
+  if (tab !== 'cal' || !S) return;
+  if (!calDay) calDay = today;
+  $('#calDay').textContent = (calDay === today ? 'Oggi · ' : calDay === shiftDay(today, 1) ? 'Domani · ' : '') + dayLabel(calDay);
+  $('#calRefresh').classList.toggle('spin', !!CAL.loading);
   renderCalStrip();
-  if (tab !== 'cal') return;
   // non ridisegnare mentre si legge/clicca dentro un to-do espanso
   const ae = document.activeElement;
   if (ae && ae.closest && ae.closest('#calList .details')) return;
@@ -244,21 +244,12 @@ document.getElementById('tab-cal').addEventListener('click', e => {
     // apre il to-do nella sua lista
     const t = S.todos.find(x => x.id === el.dataset.todo);
     if (!t) return;
+    if (!matches(t)) clearFilters();
     expanded.add(t.id);
-    setTab('todo');
-    setTimeout(() => document.querySelector(`.item[data-id="${t.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+    setTab(t.status === 'done' ? 'done' : 'todo');
+    setTimeout(() => document.querySelector(`.tab.active .item[data-id="${CSS.escape(t.id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
   }
 });
-
-// i to-do mostrati qui usano gli stessi handler di panel.js: ridisegno anche il calendario quando cambia la lista
-const _renderLists = renderLists;
-renderLists = function () { _renderLists(); renderCal(); };
-
-const _setTabCal = setTab;
-setTab = function (t) {
-  _setTabCal(t);
-  if (t === 'cal') { if (!calDay) calDay = calToday(); renderCal(); }
-};
 
 // ---------- nuovo evento (scritto nel calendario Outlook vero) ----------
 const cn = id => document.getElementById(id);
@@ -317,4 +308,4 @@ api.on('goto', g => {
   }
 });
 api.invoke('cal:get').then(c => { CAL = c; renderCal(); });
-setInterval(() => { if (CAL && tab === 'cal') renderCal(); else if (CAL) renderCalStrip(); }, 60000); // linea "adesso" e riunioni passate
+setInterval(() => { if (CAL) renderCal(); }, 60000); // linea "adesso" e riunioni passate

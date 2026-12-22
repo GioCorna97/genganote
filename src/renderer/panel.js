@@ -7,8 +7,9 @@ let tab = 'todo';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-const isUrgent = t => t.status === 'open' && t.due && t.due <= addDays(S.today, 1) && t.due >= addDays(S.today, -2);
-const isStale = t => t.status === 'open' && t.due && t.due < addDays(S.today, -2);
+// Soglie calcolate una volta al cambio di giorno, anche per le scadenze in calendario.
+let deadlines;
+const isUrgent = t => t.status === 'open' && t.due && t.due <= deadlines.tomorrow && t.due >= deadlines.recent;
 
 function dueInfo(due) {
   if (!due) return null;
@@ -37,8 +38,8 @@ function rankCmp(a, b) {
   if (ra !== rb) return ra ? 1 : -1;
   return 0;
 }
-const sortTodos = l => [...l].sort((a, b) => (isUrgent(b) - isUrgent(a)) || rankCmp(a, b) || (PRIO[a.priority] - PRIO[b.priority])
-  || (a.due || '9999').localeCompare(b.due || '9999') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+const compareTodos = (a, b) => rankCmp(a, b) || (PRIO[a.priority] - PRIO[b.priority])
+  || (a.due || '9999').localeCompare(b.due || '9999') || (b.createdAt || '').localeCompare(a.createdAt || '');
 let groupsOrder = []; // ids ordinati per ogni gruppo visibile (serve a spostare su/giù)
 
 // ---------- filtro progetto + ricerca ----------
@@ -46,18 +47,22 @@ const NOPROJ = '__none__';
 let fq = '', fproj = '';
 const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const filtering = () => !!(fq || fproj);
+let searchTerms = [], highlightPattern = null;
+function prepareSearch(query) {
+  fq = query;
+  searchTerms = norm(query).split(/\s+/).filter(Boolean);
+  // Il testo da evidenziare è già passato da esc().
+  const words = fq.split(/\s+/).filter(w => w.length > 1).map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  highlightPattern = words.length ? new RegExp(`(${words.join('|')})(?![^<]*>)`, 'gi') : null;
+}
 function matches(t) {
   if (fproj === NOPROJ ? t.project : fproj && t.project !== fproj) return false;
-  if (!fq) return true;
+  if (!searchTerms.length) return true;
   const hay = norm([t.title, t.nextStep, t.detail, t.project, t.waitingOn, ...(t.people || []), t.source?.title].join(' '));
-  return norm(fq).split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+  return searchTerms.every(word => hay.includes(word));
 }
-// evidenzia le parole cercate in un testo GIÀ escapato (anche la query viene escapata, poi resa sicura per la regex)
 function hl(escaped) {
-  if (!fq) return escaped;
-  const words = fq.split(/\s+/).filter(w => w.length > 1).map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (!words.length) return escaped;
-  return escaped.replace(new RegExp(`(${words.join('|')})(?![^<]*>)`, 'gi'), '<mark>$1</mark>');
+  return highlightPattern && tab !== 'cal' ? escaped.replace(highlightPattern, '<mark>$1</mark>') : escaped;
 }
 function fillProjects() {
   const sel = $('#fProject');
@@ -78,7 +83,7 @@ function setFilter(q = fq, p = fproj) {
   // Normalizza solo il filtro. Riscrivere il campo durante la digitazione elimina spazi e sposta il cursore.
   const query = q.trim();
   if (query === fq && p === fproj) return;
-  fq = query;
+  if (query !== fq) prepareSearch(query);
   fproj = p;
   renderLists();
 }
@@ -118,7 +123,7 @@ function itemHTML(t) {
         </div>
       </div>` : ''}
     </div>
-    ${t.status !== 'done' && !filtering() ? `<div class="grip" data-act="grip" title="Tieni premuto e trascina per riordinare">${'<i></i>'.repeat(9)}</div>` : ''}
+    ${tab === 'todo' && t.status !== 'done' && !filtering() ? `<div class="grip" data-act="grip" title="Tieni premuto e trascina per riordinare">${'<i></i>'.repeat(9)}</div>` : ''}
   </div>`;
 }
 
@@ -126,38 +131,62 @@ function groupHTML(title, list, cls = '') {
   return list.length ? `<div class="group ${cls}">${title} · ${list.length}</div>${list.map(itemHTML).join('')}` : '';
 }
 
+function openGroups(todos) {
+  const urgent = [], week = [], rest = [], stale = [], waiting = [];
+  for (const t of todos) {
+    if (t.status === 'waiting') waiting.push(t);
+    else if (isUrgent(t)) urgent.push(t);
+    else if (t.due && t.due < deadlines.recent) stale.push(t);
+    else if (t.due && t.due <= deadlines.week) week.push(t);
+    else rest.push(t);
+  }
+  for (const group of [urgent, week, rest, stale, waiting]) group.sort(compareTodos);
+  return [
+    ['⚠️ Urgenti', urgent, 'fire'], ['📆 Questa settimana', week],
+    ['📌 Da fare', rest], ['⌛ Scaduti — ancora da fare?', stale], ['⏳ In attesa di altri', waiting],
+  ];
+}
+
+// Mantieni i nodi esistenti quando cambia solo lo stato di altre parti del pannello.
+const listMarkup = new WeakMap();
+function updateList(list, html) {
+  if (listMarkup.get(list) === html) return;
+  list.innerHTML = html;
+  listMarkup.set(list, html);
+}
+
 function renderLists() {
+  if (!S) return;
+  if (tab === 'cal') { renderCal(); return; }
+  if (tab !== 'todo' && tab !== 'done') return;
   fillProjects();
-  // con un filtro attivo il riordino è disattivato (i rank dei to-do nascosti si mescolerebbero)
-  const T = S.todos.filter(matches);
-  const shown = T.filter(t => tab === 'done' ? t.status === 'done' : t.status !== 'done').length;
-  const total = S.todos.filter(t => tab === 'done' ? t.status === 'done' : t.status !== 'done').length;
-  $('#fCount').textContent = filtering() ? `${shown} di ${total}` : '';
-  const open = sortTodos(T.filter(t => t.status === 'open'));
-  const urgent = open.filter(isUrgent);
-  const stale = open.filter(isStale);
-  const week = open.filter(t => !isUrgent(t) && !isStale(t) && t.due && t.due <= addDays(S.today, 7));
-  const rest = open.filter(t => !isUrgent(t) && !isStale(t) && !(t.due && t.due <= addDays(S.today, 7)));
+  const completed = tab === 'done';
+  const all = S.todos.filter(t => (t.status === 'done') === completed);
+  const visible = filtering() ? all.filter(matches) : all;
+  $('#fCount').textContent = filtering() ? visible.length + ' di ' + all.length : '';
   const noMatch = '<div class="empty">Nessun to-do corrisponde ai filtri.<div class="filter-actions">'
     + '<button type="button" class="btn primary" data-act="clear-filters">Mostra tutti</button>'
     + (tab === 'todo' && fq ? '<button type="button" class="btn" data-act="add-search">Crea to-do dalla ricerca</button>' : '')
     + '</div></div>';
-  const waiting = sortTodos(T.filter(t => t.status === 'waiting'));
-  $('#todoList').innerHTML = open.length || waiting.length
-    ? groupHTML('⚠️ Urgenti', urgent, 'fire') + groupHTML('📆 Questa settimana', week) + groupHTML('📌 Da fare', rest) + groupHTML('⌛ Scaduti — ancora da fare?', stale) + groupHTML('⏳ In attesa di altri', waiting)
-    : filtering() ? noMatch : `<div class="empty">${S.syncing ? 'Sto leggendo le tue chiamate… 🧠' : 'Niente da fare. Goditela ☕'}</div>`;
 
-  groupsOrder = filtering() ? [] : [urgent, week, rest, stale, waiting].map(l => l.map(t => t.id));
+  if (completed) {
+    const done = visible.sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, filtering() ? 300 : 80);
+    updateList($('#doneList'), done.length ? done.map(itemHTML).join('') : filtering() ? noMatch : '<div class="empty">Ancora niente di completato.</div>');
+    return;
+  }
 
-  const done = T.filter(t => t.status === 'done').sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, filtering() ? 300 : 80);
-  $('#doneList').innerHTML = done.length ? done.map(itemHTML).join('') : filtering() ? noMatch : '<div class="empty">Ancora niente di completato.</div>';
-
-  $('#cTodo').textContent = S.stats.open || '';
-  $('#cTodo').classList.toggle('fire', S.stats.urgent > 0);
+  const groups = openGroups(visible);
+  // Il riordino deve seguire gli stessi gruppi mostrati, senza trascinare voci nascoste.
+  groupsOrder = filtering() ? [] : groups.map(([, items]) => items.map(t => t.id));
+  const empty = S.syncing ? 'Sto leggendo le tue chiamate… 🧠' : 'Niente da fare. Goditela ☕';
+  updateList($('#todoList'), visible.length ? groups.map(args => groupHTML(...args)).join('')
+    : filtering() ? noMatch : '<div class="empty">' + empty + '</div>');
   revealAddedTodo();
 }
 
 function renderHeader() {
+  $('#cTodo').textContent = S.stats.open || '';
+  $('#cTodo').classList.toggle('fire', S.stats.urgent > 0);
   document.querySelectorAll('#modeSw button').forEach(b => b.classList.toggle('on', b.dataset.mode === (S.mode || 'official')));
   const lbl = $('#syncLabel');
   lbl.classList.toggle('err', !!S.lastError);
@@ -194,6 +223,9 @@ let lastMode = null;
 function render(s) {
   const modeChanged = lastMode !== null && s.mode !== lastMode;
   lastMode = s.mode;
+  if (S?.today !== s.today) {
+    deadlines = { recent: addDays(s.today, -2), tomorrow: addDays(s.today, 1), week: addDays(s.today, 7) };
+  }
   S = s;
   if (modeChanged) onModeChange();
   renderHeader();
@@ -316,6 +348,8 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('focusout', e => {
   if (!e.target.closest?.('.details')) return;
+  // I valori editati possono differire dal markup anche se il salvataggio è stato rifiutato.
+  listMarkup.delete(e.target.closest('.list'));
   setTimeout(() => {
     if (S && !drag && !document.activeElement?.closest('.details')) renderLists();
   }, 0);
@@ -329,7 +363,7 @@ setInterval(() => S && renderHeader(), 30000);
 const NEW = '__new__';
 let sug = null, sugSeq = 0, sugTimer = null, sugText = '', picked = false, notesInit = false, draftTimer = null;
 let cur = { path: null, mtime: null, editable: true }; // pagina aperta (path = già salvata nel vault)
-let pending = false, saving = false, saveTimer = null, treeData = null, folderPaths = null;
+let pending = false, saving = null, saveTimer = null, treeData = null, folderPaths = null;
 const openFolders = new Set();
 const AUTOSAVE_MS = 1500;
 
@@ -395,24 +429,35 @@ function saveDraft() {
 function scheduleSave(ms = AUTOSAVE_MS) { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, ms); }
 
 // autosalvataggio: crea la pagina la prima volta, poi riscrive sempre lo stesso file
-async function saveNow() {
+function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
+  if (saving) { pending = true; return saving; }
+  const page = cur;
+  const task = writeNote(page).catch(() => {
+    if (page === cur) {
+      pending = true;
+      setStatus('Salvataggio non riuscito. Riprova con Ctrl+Invio.', 'warn');
+    }
+    return false;
+  }).finally(() => { if (saving === task) saving = null; });
+  saving = task;
+  return task;
+}
+
+async function writeNote(page) {
   if (!cur.editable) return;
   const text = $('#noteText').value;
   if (!text.trim()) { pending = false; return; }
   if (!folderKnown()) {
     setStatus(sug === null && $('#suggest').classList.contains('busy') ? '✍️ Bozza al sicuro · salvo su Obsidian appena trovo la cartella' : '✍️ Bozza al sicuro · scegli la cartella e la salvo su Obsidian');
-    saveDraft(); return;
+    saveDraft(); return false;
   }
-  if (saving) { pending = true; return; }
-  saving = true; pending = false;
-  const folder = currentFolder(), wasPath = cur.path;
-  const seqMode = modeSeq;
-  const r = await api.invoke('notes:write', { path: cur.path, folder, title: $('#noteTitle').value.trim(), text, baseMtime: cur.mtime });
-  saving = false;
-  if (seqMode !== modeSeq) return; // nel frattempo cambiato Mock/Official
-  if (r.conflict) { loadNote(r.note); setStatus('↻ Modificata in Obsidian: ho caricato la versione del vault', 'warn'); refreshTree(); return; }
-  if (!r.ok) { pending = true; setStatus('⚠️ ' + r.error, 'warn'); return; }
+  pending = false;
+  const folder = currentFolder(), wasPath = page.path;
+  const r = await api.invoke('notes:write', { path: page.path, folder, title: $('#noteTitle').value.trim(), text, baseMtime: page.mtime });
+  if (page !== cur) return false;
+  if (r.conflict) { loadNote(r.note); setStatus('↻ Modificata in Obsidian: ho caricato la versione del vault', 'warn'); refreshTree(); return false; }
+  if (!r.ok) { pending = true; setStatus('⚠️ ' + r.error, 'warn'); return false; }
   cur.path = r.path; cur.mtime = r.mtime; picked = true;
   setStatus('✓ Salvato su Obsidian · ' + hhmm(), 'ok');
   $('#noteObs').classList.remove('hidden');
@@ -421,12 +466,20 @@ async function saveNow() {
     const f = r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : '';
     revealFolder(f);
     await refreshTree();
-    fillFolders(f);
+    if (page !== cur) return false;
+    if (currentFolder() === folder) fillFolders(f);
   } else markActive();
   if (pending) scheduleSave(300);
 }
 
-async function flushNote() { if (pending || saveTimer) await saveNow(); }
+// Attendi la scrittura in corso, poi salva eventuali modifiche arrivate nel frattempo.
+async function flushNote() {
+  const page = cur;
+  if (saving && (await saving) === false) return false;
+  if (page !== cur) return false;
+  if ((pending || saveTimer) && (await saveNow()) === false) return false;
+  return page === cur && !pending;
+}
 
 function loadNote(n) {
   clearTimeout(saveTimer); saveTimer = null; clearTimeout(sugTimer); clearTimeout(draftTimer); pending = false; sugSeq++;
@@ -450,8 +503,10 @@ function loadNote(n) {
 
 async function openNote(rel) {
   if (rel === cur.path) return closeSideOverlay();
-  await flushNote();
+  const page = cur;
+  if (!await flushNote() || page !== cur) return;
   const r = await api.invoke('notes:open', rel);
+  if (page !== cur || pending || saving) return;
   if (!r.ok) { setStatus('⚠️ ' + r.error, 'warn'); refreshTree(); return; }
   loadNote(r.note);
   closeSideOverlay();
@@ -459,7 +514,8 @@ async function openNote(rel) {
 }
 
 async function newPage(folder) {
-  await flushNote();
+  const page = cur;
+  if (!await flushNote() || page !== cur) return;
   clearTimeout(sugTimer); sugSeq++;
   cur = { path: null, mtime: null, editable: true };
   resetHist();
@@ -1111,7 +1167,7 @@ function inlineNote(s) {
 // cambio Mock/Official: svuota tutto ciò che è rimasto a schermo dall'altro ambiente (bozze, campi, timer)
 let modeSeq = 0;
 function onModeChange() {
-  modeSeq++; resetHist();
+  saving = null;  modeSeq++; resetHist();
   clearTimeout(draftTimer); clearTimeout(sugTimer); clearTimeout(saveTimer); saveTimer = null;
   sug = null; sugSeq++; sugText = ''; picked = false; notesInit = false; pending = false;
   cur = { path: null, mtime: null, editable: true }; treeData = null; folderPaths = null; openFolders.clear();
@@ -1127,8 +1183,15 @@ function onModeChange() {
   $('#addError').classList.add('hidden');
   $('#addInput').value = '';
   clearTimeout(fTimer);
-  fq = ''; fproj = ''; $('#fSearch').value = ''; // Mock ha altri progetti
+  prepareSearch(''); fproj = ''; $('#fSearch').value = ''; // Mock ha altri progetti
   expanded.clear();
+  groupsOrder = [];
+  for (const list of [$('#todoList'), $('#doneList'), $('#calList')]) {
+    listMarkup.delete(list);
+    list.replaceChildren();
+  }
+  $('#fProject').replaceChildren();
+  delete $('#fProject').dataset.html;
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (tab === 'notes') initNotes();
 }
@@ -1254,6 +1317,7 @@ function endDrag() {
   // FLIP: ricostruisco la lista nel nuovo ordine e animo dal punto in cui ho lasciato la voce
   const first = new Map(d.els.map(el => [el.dataset.id, el.getBoundingClientRect().top]));
   ids.forEach((tid, k) => { const t = S.todos.find(x => x.id === tid); if (t) t.rank = (k + 1) * 10; });
+  listMarkup.delete(d.list); // rimuovi anche le trasformazioni del trascinamento
   renderLists();
   ids.forEach(tid => {
     const n = document.querySelector('.item[data-id="' + tid + '"]');
