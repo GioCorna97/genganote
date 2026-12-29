@@ -117,6 +117,16 @@ async function run() {
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).todos[0].title, 'Nuova attività');
   assert.deepEqual(await js('[newTask.value, queryField.value, project.value]'), ['', '', '']);
   assert.equal(await rows(), 275);
+  assert.ok(await js("document.querySelector('#todoList .group').textContent.includes('Appena aggiunti')"));
+  assert.deepEqual(await js(`(() => {
+    const recent = new Date().toISOString();
+    return openGroups([
+      { id: 'old', status: 'open', createdAt: new Date(Date.now() - 4 * 3600000).toISOString() },
+      { id: 'meeting', status: 'open', source: { type: 'granola' }, createdAt: recent },
+      { id: 'new', status: 'open', source: { type: 'manual' }, createdAt: recent },
+      { id: 'wait', status: 'waiting', createdAt: recent },
+    ])[0][1].map(t => t.id);
+  })()`), ['new']);
   assert.ok(await js(`(() => {
     const rect = document.querySelector('#todoList .just-added').getBoundingClientRect();
     return rect.top >= document.querySelector('#todoList').getBoundingClientRect().top - 1 && rect.top < innerHeight;
@@ -201,6 +211,16 @@ async function run() {
   assert.equal(writes.length, 3);
   assert.equal(writes[2].text, 'Testo aggiornato');
   assert.equal(await js("cur.path"), null);
+  // La clipboard è simulata per non sovrascrivere gli appunti del sistema.
+  const copied = [];
+  ipcMain.handle('clip:write', (_, data) => { copied.push(data.text); return true; });
+  const code = '  <b>test</b>\n';
+  const reply = "Esempio\n~~~html\n" + code + "~~~";
+  await js("document.querySelector('#askLog').innerHTML = renderAnswer(" + JSON.stringify(reply) + ")");
+  assert.equal(await js("document.querySelector('#askLog code b')"), null);
+  await js("document.querySelector('#askLog .copy-code').click()");
+  await until("document.querySelector('#askLog .copy-code').textContent === 'Copiato'");
+  assert.deepEqual(copied, [code]);
   assert.deepEqual(errors, []);
   console.log('PASS todo panel');
 }

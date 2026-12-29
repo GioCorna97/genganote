@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { runClaude, extractJSON } = require('./claude');
+const { answerActions } = require('./renderer/answer-blocks');
 
 const MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' };
 // Regola: Haiku per tutto ciò che è veloce/semplice, Opus solo quando serve davvero ragionare. Sonnet solo se scelto a mano.
@@ -351,10 +352,15 @@ ${msg}`;
 
       let answer = r.result || '(nessuna risposta)';
       let applied = 0;
-      const m = answer.match(/<actions>([\s\S]*?)<\/actions>/);
-      if (m) {
-        answer = answer.replace(m[0], '').trim();
-        try { applied = this.engine.applyTodoActions(JSON.parse(m[1])); } catch (e) { console.error('[ask actions]', e.message); }
+      const actions = answerActions(answer);
+      if (actions) {
+        try {
+          const ops = JSON.parse(actions.json);
+          if (Array.isArray(ops)) {
+            applied = this.engine.applyTodoActions(ops);
+            answer = actions.answer;
+          }
+        } catch { console.error('[ask actions] Impossibile applicare le azioni'); }
       }
       if (applied) answer += `\n\n_✅ ${applied} modifica/e applicata/e alla lista._`;
 

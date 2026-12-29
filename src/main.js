@@ -570,7 +570,10 @@ ipcMain.handle('notes:save', (_e, n) => { try { return { ok: true, path: E().sav
 ipcMain.handle('notes:draft', (_e, d) => E().setDraft(d));
 // albero degli appunti stile Notion + autosalvataggio sulla stessa pagina
 const notesTry = fn => { try { return fn(); } catch (e) { return { ok: false, error: e.message }; } };
-ipcMain.handle('notes:tree', () => notesTry(() => ({ ok: true, tree: E().notesTree(), folders: E().folderPaths() })));
+ipcMain.handle('notes:tree', () => notesTry(() => {
+  const tree = E().notesTree();
+  return { ok: true, tree, folders: E().folderPaths(tree) };
+}));
 ipcMain.handle('notes:open', (_e, rel) => notesTry(() => ({ ok: true, note: E().vault.open(rel) })));
 ipcMain.handle('notes:write', (_e, n) => notesTry(() => E().vault.write(n)));
 ipcMain.handle('notes:mkdir', (_e, { parent, name }) => notesTry(() => ({ ok: true, path: E().vault.mkdir(parent, name) })));

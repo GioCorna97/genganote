@@ -133,15 +133,19 @@ function groupHTML(title, list, cls = '') {
 
 function openGroups(todos) {
   const urgent = [], week = [], rest = [], stale = [], waiting = [];
+  const fresh = [], cutoff = Date.now() - 3 * 3600 * 1000;
   for (const t of todos) {
     if (t.status === 'waiting') waiting.push(t);
+    else if (t.source?.type !== 'granola' && Date.parse(t.createdAt) > cutoff) fresh.push(t);
     else if (isUrgent(t)) urgent.push(t);
     else if (t.due && t.due < deadlines.recent) stale.push(t);
     else if (t.due && t.due <= deadlines.week) week.push(t);
     else rest.push(t);
   }
+  fresh.sort((a, b) => rankCmp(a, b) || (b.createdAt || '').localeCompare(a.createdAt || ''));
   for (const group of [urgent, week, rest, stale, waiting]) group.sort(compareTodos);
   return [
+    ['✨ Appena aggiunti', fresh],
     ['⚠️ Urgenti', urgent, 'fire'], ['📆 Questa settimana', week],
     ['📌 Da fare', rest], ['⌛ Scaduti — ancora da fare?', stale], ['⏳ In attesa di altri', waiting],
   ];

@@ -32,6 +32,8 @@ A little ghost mascot floats on top of your Windows desktop, reads your [Granola
 
 ## ✨ Features
 
+**Find new tasks quickly.** Newly created open tasks appear under **Appena aggiunti** for three hours. After that, they move into their usual deadline groups. Tasks imported from Granola go straight into those groups.
+
 **Turn photos and screenshots into actions.** Drop up to four images onto the panel, paste with Ctrl+V, or use the camera button in Da fare. In Ask Gengar, attach images and select **Estrai azioni dalle immagini**. Add context and choose Sonnet, Haiku or Opus. **Analizza** sends the selected images and context to Claude, including in Mock mode. Redact private information first. This flow keeps the images out of chat history and the vault.
 
 Review and edit each proposal before confirming. You can create tasks, items awaiting a reply, Outlook appointments without invitations, Obsidian notes and entries in a diary, person or project page. Only selected actions are saved. Event times use your local time zone.
@@ -44,6 +46,7 @@ Review and edit each proposal before confirming. You can create tasks, items awa
 - **Notes → Obsidian** – write a note in *Appunti*; an agent suggests the right folder (with a confidence score) and a title, then saves it as Markdown into `<vault>/Appunti/<folder>/`. Drafts survive closing the panel.
 - **Ask Gengar chat** – one chat that knows your to-dos, your Granola notes and your vault:
   - can **add / edit / complete to-dos** for you;
+  - displays fenced code examples with a **Copia codice** button that copies just the snippet. The chat ignores action tags inside those examples.
   - delegates searches to a fast `ricercatore` (researcher) sub-agent, in parallel if needed;
   - **Auto** model routing: a Haiku triage step picks Haiku, Sonnet or Opus based on difficulty (or choose manually);
   - quick buttons: ☀️ daily briefing, 🎯 "what should I do now?", 🧹 re-prioritize;

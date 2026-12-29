@@ -409,7 +409,7 @@ Rispondi SOLO con un oggetto JSON, nessun altro testo:
   }
 
   // tutte le cartelle, anche annidate ("Progetto/Sotto"), per il menu degli appunti e per il suggerimento AI
-  folderPaths() { return this.cfg.vaultPath ? this.vault.folderPaths(this.state.folders || []) : (this.state.folders || []); }
+  folderPaths(tree) { return this.cfg.vaultPath ? this.vault.folderPaths(this.state.folders || [], tree) : (this.state.folders || []); }
   notesTree() { return this.vault.tree(this.state.folders || []); }
 
   // bozza = pagina aperta nell'editor (path/mtime se già salvata nel vault): sopravvive a chiusura e riavvio

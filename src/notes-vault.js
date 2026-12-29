@@ -30,7 +30,7 @@ class NotesVault {
 
   // albero completo: [{name, path, folders:[…], notes:[{name, title, path, mtime}]}]
   // `extra` = cartelle (Granola) non ancora presenti su disco, mostrate vuote al primo livello
-  tree(extra = []) {
+  tree(extra = [], { includeNotes = true } = {}) {
     const root = this.root();
     const walk = (dir, depth) => {
       const node = { folders: [], notes: [] };
@@ -41,7 +41,7 @@ class NotesVault {
         const full = path.join(dir, e.name);
         if (e.isDirectory() && depth < 6) {
           node.folders.push({ name: e.name, path: this.rel(full), ...walk(full, depth + 1) });
-        } else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) {
+        } else if (includeNotes && e.isFile() && e.name.toLowerCase().endsWith('.md')) {
           let mtime = 0; try { mtime = fs.statSync(full).mtimeMs; } catch {}
           node.notes.push({ name: e.name, title: e.name.replace(/\.md$/i, '').replace(/^\d{4}-\d{2}-\d{2}( \d{4})? - /, ''), path: this.rel(full), mtime });
         }
@@ -60,10 +60,10 @@ class NotesVault {
   }
 
   // tutte le cartelle come path "Progetto/Sotto" (per il menu a tendina e per il suggerimento AI)
-  folderPaths(extra = []) {
+  folderPaths(extra = [], tree = this.tree(extra, { includeNotes: false })) {
     const out = [];
     const rec = f => { out.push(f.path); f.folders.forEach(rec); };
-    this.tree(extra).folders.forEach(rec);
+    tree.folders.forEach(rec);
     return out;
   }
 

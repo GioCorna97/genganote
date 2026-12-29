@@ -507,6 +507,12 @@ mark { background: rgba(255, 204, 0, .35); }
 .msg.user { background: var(--accent); border-bottom-right-radius: 6px; }
 .msg.assistant { background: var(--bubble); border-bottom-left-radius: 6px; }
 .msg.assistant code { background: var(--fill); }
+.msg.assistant .snippet { border: 1px solid var(--line); background: var(--card); border-radius: 10px; margin: 8px 0; overflow: hidden; }
+.snippet-top { display: flex; padding: 5px 10px; background: var(--fill2); gap: 8px; align-items: center;
+  justify-content: space-between; font-size: 12px; font-weight: 600; }
+.snippet-top .copy-code { color: var(--accent); background: transparent; padding: 4px; font-size: 12px; }
+.snippet pre { margin: 0; overflow: auto; max-height: 300px; padding: 10px; user-select: text; }
+.msg.assistant .snippet code { background: none; padding: 0; white-space: pre; font: 12.5px/1.5 Consolas, monospace; }
 .quick button { border: 0; background: var(--card); box-shadow: var(--cardshadow); border-radius: 999px; padding: 4px 11px; }
 .quick button:hover { background: var(--accent-soft); color: var(--accent); }
 .ask .chatform textarea { border-radius: 18px; padding: 8px 14px; }

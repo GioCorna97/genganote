@@ -51,6 +51,13 @@ function toggleHistory(force) {
   $('#askHist').classList.toggle('on', show);
 }
 
+function renderAnswer(text) {
+  return answerBlocks(text).map(b => b.code
+    ? `<div class="snippet"><div class="snippet-top"><span>${esc(b.lang || 'Codice')}</span>
+       <button type="button" class="copy-code">Copia codice</button></div><pre><code>${esc(b.text)}</code></pre></div>`
+    : md(b.text)).join('');
+}
+
 function renderAskLog() {
   const log = $('#askLog');
   const msgs = AS.active.messages || [];
@@ -58,7 +65,7 @@ function renderAskLog() {
   log.innerHTML = (msgs.length || showPending
     ? msgs.map(m => m.role === 'user'
       ? `<div class="msg user">${imgsHtml(m.images)}${esc(m.text)}</div>`
-      : `<div class="msg assistant">${md(m.text)}${m.model ? `<div class="sub">${esc(m.model)}</div>` : ''}</div>`).join('')
+      : `<div class="msg assistant">${renderAnswer(m.text)}${m.model ? `<div class="sub">${esc(m.model)}</div>` : ''}</div>`).join('')
       + (showPending ? `<div class="msg user">${pendingImgs.map(u => `<img class="mimg" src="${u}" alt="">`).join('')}${esc(pendingText)}</div><div class="msg assistant thinking"><span class="sparkle">✨ Gengar sta pensando…</span></div>` : '')
     : `<div class="chat-empty">✨ Sono Gengar 🧠<br>Conosco i tuoi to-do, le chiamate Granola e il second brain.<br>Chiedimi cosa fare, o aggiungi/sposta to-do.<br>📸 Incolla uno screenshot (Ctrl+V) o trascina immagini, PDF e audio qui.</div>`);
   log.scrollTop = log.scrollHeight;
@@ -174,8 +181,16 @@ tabAsk.addEventListener('drop', e => {
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => e.preventDefault());
 
-// clic su un'immagine della chat: la apre a tutto pannello
-$('#askLog').addEventListener('click', e => {
+// Copia solo il testo del blocco richiesto, senza interpretarlo.
+$('#askLog').addEventListener('click', async e => {
+  const copy = e.target.closest('.copy-code');
+  if (copy) {
+    const text = copy.closest('.snippet').querySelector('code').textContent;
+    try { await api.invoke('clip:write', { text }); copy.textContent = 'Copiato'; }
+    catch { copy.textContent = 'Copia non riuscita'; }
+    setTimeout(() => { copy.textContent = 'Copia codice'; }, 1800);
+    return;
+  }
   const img = e.target.closest('img.mimg');
   if (!img) return;
   const v = document.createElement('div');
